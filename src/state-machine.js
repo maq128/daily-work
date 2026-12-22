@@ -236,6 +236,29 @@ function shapeTask(row, extra = {}) {
   };
 }
 
+function sortWorkdayItems(items) {
+  const time = (value) => {
+    const parsed = Date.parse(value || '');
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  return [...items].sort((a, b) => {
+    const aDoing = a.status === 'doing';
+    const bDoing = b.status === 'doing';
+    if (aDoing !== bDoing) return aDoing ? -1 : 1;
+    if (aDoing) {
+      return (time(b.updatedAt) ?? 0) - (time(a.updatedAt) ?? 0) || a.id.localeCompare(b.id);
+    }
+    const aFinished = a.status === 'done' ? time(a.finishedAt) : null;
+    const bFinished = b.status === 'done' ? time(b.finishedAt) : null;
+    if (aFinished !== null && bFinished !== null) {
+      return bFinished - aFinished || a.id.localeCompare(b.id);
+    }
+    if (aFinished !== null) return -1;
+    if (bFinished !== null) return 1;
+    return (time(b.updatedAt) ?? 0) - (time(a.updatedAt) ?? 0) || a.id.localeCompare(b.id);
+  });
+}
+
 // 今日视图（FR-B6）：已排入项 ∪ 延续项；延续项不新建 work_log 行，也不重复开段
 function board({ today = localDateStr(new Date()) } = {}) {
   return tx(() => {
@@ -260,7 +283,7 @@ function board({ today = localDateStr(new Date()) } = {}) {
     return {
       today,
       hasWorkday: Boolean(wd),
-      items: items.map((r) => shapeTask(r)),
+      items: sortWorkdayItems(items.map((r) => shapeTask(r))),
       carried: carried.map((r) => shapeTask(r, { carriedFrom: localDateStr(r.open_start_at), startedAt: r.open_start_at })),
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
     };
@@ -294,7 +317,7 @@ function listWorkdays() {
     workDate: d.work_date,
     openAt: d.open_at,
     closeAt: d.close_at,
-    items: byDate.all(d.work_date).map((r) => shapeTask(r)),
+    items: sortWorkdayItems(byDate.all(d.work_date).map((r) => shapeTask(r))),
   }));
 }
 
