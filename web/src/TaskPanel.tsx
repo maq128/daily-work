@@ -103,7 +103,7 @@ export function TaskPanel({
     <section className="panel task-panel" aria-label="任务列表">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">A · 任务</p>
+          <p className="eyebrow">任务</p>
           <h1>日常清单</h1>
         </div>
         <div className="panel-heading-actions">
@@ -228,7 +228,7 @@ export function TaskPanel({
                 type="button"
                 className="mini-action primary"
                 disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
-                title={hasWorkday ? '排入今天的工作日' : '请先在 B 面板点击「开工」'}
+                title={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
                 onClick={() => onEnterToday(task.id)}
               >
                 {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}

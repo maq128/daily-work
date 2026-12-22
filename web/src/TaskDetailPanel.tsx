@@ -245,7 +245,7 @@ export function TaskDetailPanel({
     <section className="panel detail-panel" aria-label="任务详情">
       <header className="detail-header">
         <div className="detail-title-block">
-          <p className="eyebrow">C · 任务详情</p>
+          <p className="eyebrow">任务详情</p>
           <h2>{task.title}</h2>
           <span className="detail-id">{task.id}</span>
         </div>
@@ -257,7 +257,7 @@ export function TaskDetailPanel({
             type="button"
             className="mini-action primary"
             disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
-            title={hasWorkday ? '排入今天的工作日' : '请先在 B 面板点击「开工」'}
+            title={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
             onClick={() => onEnterToday(task.id)}
           >
             {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}

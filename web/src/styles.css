@@ -34,7 +34,7 @@ body,
 }
 
 body {
-  min-width: 1120px;
+  min-width: 0;
   overflow: hidden;
   background:
     radial-gradient(circle at 10% 0%, rgba(31, 111, 104, 0.08), transparent 32%),
@@ -52,13 +52,18 @@ button {
 }
 
 .app-shell {
+  min-width: 0;
+  width: 100%;
+  max-width: 100vw;
   height: 100%;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .topbar {
   height: 58px;
+  min-width: 0;
   flex: 0 0 58px;
   display: flex;
   align-items: center;
@@ -68,26 +73,35 @@ button {
   border-bottom: 1px solid var(--line);
   backdrop-filter: blur(12px);
   z-index: 3;
+  gap: 12px;
 }
 
 .brand-block {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 11px;
 }
 
 .brand-block > div {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   line-height: 1.2;
 }
 
 .brand-block strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 15px;
   letter-spacing: 0.03em;
 }
 
 .brand-block span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 11px;
   margin-top: 3px;
@@ -108,6 +122,7 @@ button {
 }
 
 .topbar-actions {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -188,12 +203,16 @@ button {
 
 .workspace {
   flex: 1;
+  width: 100%;
+  max-width: 100vw;
+  min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(300px, 34%) 8px minmax(0, 1fr);
   grid-template-rows: minmax(300px, 57%) 8px minmax(190px, 1fr);
   padding: 10px;
   gap: 0;
+  overflow: hidden;
 }
 
 .panel {
@@ -275,6 +294,7 @@ button {
 
 .panel-heading {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: flex-start;
   gap: 14px;
@@ -322,7 +342,7 @@ button {
 
 .manual-task-form {
   display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) auto auto;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   align-items: end;
   gap: 8px;
   margin-bottom: 9px;
@@ -1502,5 +1522,38 @@ button {
   .topbar {
     height: 50px;
     flex-basis: 50px;
+  }
+}
+
+@media (max-width: 760px) {
+  .topbar {
+    padding: 0 12px;
+  }
+
+  .queue-summary {
+    display: none;
+  }
+
+  .task-edit-form {
+    grid-template-columns: 1fr;
+  }
+
+  .task-edit-form .edit-note-field {
+    grid-column: auto;
+  }
+
+  .edit-actions {
+    grid-column: auto;
+  }
+
+  .detail-content {
+    grid-template-columns: 1fr;
+  }
+
+  .detail-side {
+    border-left: 0;
+    border-top: 1px solid #e3e7eb;
+    padding-left: 0;
+    padding-top: 12px;
   }
 }

@@ -65,6 +65,20 @@ async function waitForPref(base, predicate, timeout = 5000) {
   throw new Error(`布局偏好未按预期保存：${JSON.stringify(last)}`);
 }
 
+async function assertNoHorizontalOverflow(page, label) {
+  const result = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    htmlOverflow: document.documentElement.scrollWidth - window.innerWidth,
+    bodyOverflow: document.body.scrollWidth - window.innerWidth,
+    panelOverflow: Array.from(document.querySelectorAll('.panel')).map((panel) => (
+      Math.ceil(panel.getBoundingClientRect().right - window.innerWidth)
+    )),
+  }));
+  assert.ok(result.htmlOverflow <= 1, `${label}: html 横向溢出 ${JSON.stringify(result)}`);
+  assert.ok(result.bodyOverflow <= 1, `${label}: body 横向溢出 ${JSON.stringify(result)}`);
+  assert.ok(result.panelOverflow.every((value) => value <= 1), `${label}: 面板超出窗口 ${JSON.stringify(result)}`);
+}
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dwq-e2e-data-'));
 const stub = makeStub();
 const port = await freePort();
@@ -102,6 +116,11 @@ try {
   await page.goto(base, { waitUntil: 'networkidle' });
   await page.getByRole('heading', { name: '日常清单' }).waitFor();
   await page.getByText('今日未开工').waitFor();
+  for (const width of [1440, 1200, 1024, 900, 800, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoHorizontalOverflow(page, `初始布局 ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 980 });
 
   await page.getByRole('button', { name: '开工', exact: true }).click();
   await page.getByText('今日已开工').waitFor();
@@ -125,6 +144,11 @@ try {
   await editForm.getByRole('button', { name: '保存' }).click();
   await page.getByRole('heading', { name: 'E2E 任务已更新' }).waitFor();
   await detail.getByText('浏览器端到端验证').waitFor();
+  for (const width of [1200, 900, 760, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoHorizontalOverflow(page, `详情布局 ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 980 });
 
   await detail.getByRole('button', { name: '复制定位词' }).click();
   await detail.getByRole('status').waitFor();

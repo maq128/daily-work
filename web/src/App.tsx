@@ -395,7 +395,7 @@ export default function App() {
         ref={workspaceRef}
         className="workspace"
         style={{
-          gridTemplateColumns: `minmax(240px, ${splitter.vRatio}fr) 8px minmax(240px, ${1 - splitter.vRatio}fr)`,
+          gridTemplateColumns: `minmax(min(240px, 38vw), ${splitter.vRatio}fr) 8px minmax(min(240px, 38vw), ${1 - splitter.vRatio}fr)`,
           gridTemplateRows: `minmax(300px, ${splitter.hRatio}fr) 8px minmax(180px, ${1 - splitter.hRatio}fr)`,
         }}
       >
