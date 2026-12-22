@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { PointerEvent as ReactPointerEvent } from 'react';
 import { api } from './api';
 import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskPanel } from './TaskPanel';
 import { WorkdayPanel } from './WorkdayPanel';
-import { formatDateLabel } from './format';
+import { formatDateLabel, STATUS_ORDER } from './format';
 import type {
   BoardResponse,
   TaskDetail,
@@ -14,6 +15,25 @@ import type {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '请求失败';
+}
+
+interface SplitterRatio {
+  vRatio: number;
+  hRatio: number;
+}
+
+const DEFAULT_SPLITTER: SplitterRatio = { vRatio: 0.34, hRatio: 0.57 };
+
+function validSplitter(value: unknown): SplitterRatio {
+  if (!value || typeof value !== 'object') return DEFAULT_SPLITTER;
+  const raw = value as Partial<SplitterRatio>;
+  const vRatio = Number(raw.vRatio);
+  const hRatio = Number(raw.hRatio);
+  if (!Number.isFinite(vRatio) || !Number.isFinite(hRatio)) return DEFAULT_SPLITTER;
+  return {
+    vRatio: Math.min(0.7, Math.max(0.22, vRatio)),
+    hRatio: Math.min(0.78, Math.max(0.35, hRatio)),
+  };
 }
 
 export default function App() {
@@ -29,7 +49,14 @@ export default function App() {
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [splitter, setSplitter] = useState<SplitterRatio>(DEFAULT_SPLITTER);
+  const splitterRef = useRef<SplitterRatio>(DEFAULT_SPLITTER);
+  const workspaceRef = useRef<HTMLElement | null>(null);
+  const dragRef = useRef<{ axis: 'v' | 'h'; pointerId: number } | null>(null);
+  const preferredDateRef = useRef<string | null | undefined>(undefined);
 
   const loadTasks = useCallback(async () => {
     setLoadingTasks(true);
@@ -51,6 +78,7 @@ export default function App() {
       setBoard(nextBoard);
       setWorkdays(nextWorkdays.items);
       setExpandedDate((current) => {
+        if (preferredDateRef.current !== undefined) return preferredDateRef.current;
         if (current && nextWorkdays.items.some((day) => day.workDate === current)) return current;
         if (nextWorkdays.items.some((day) => day.workDate === nextBoard.today)) return nextBoard.today;
         return nextWorkdays.items[0]?.workDate ?? null;
@@ -71,6 +99,25 @@ export default function App() {
     void loadOverview();
   }, [loadOverview]);
 
+  useEffect(() => {
+    let cancelled = false;
+    api.prefs().then((prefs) => {
+      if (!cancelled) {
+        const next = validSplitter(prefs.splitter);
+        splitterRef.current = next;
+        setSplitter(next);
+        if (typeof prefs.aTab === 'string' && STATUS_ORDER.includes(prefs.aTab as TaskStatus)) {
+          setActiveStatus(prefs.aTab as TaskStatus);
+        }
+        if (typeof prefs.bOpenDate === 'string' || prefs.bOpenDate === null) {
+          preferredDateRef.current = prefs.bOpenDate as string | null;
+          setExpandedDate(prefs.bOpenDate as string | null);
+        }
+      }
+    }).catch(() => { /* 偏好读取失败时保留默认布局 */ });
+    return () => { cancelled = true; };
+  }, []);
+
   const refreshAll = async () => {
     await Promise.all([loadOverview(), loadTasks()]);
     if (focusTaskId) await selectTask(focusTaskId);
@@ -88,6 +135,210 @@ export default function App() {
       setError(errorMessage(reason));
     } finally {
       setLoadingDetail(false);
+    }
+  };
+
+  const runAction = async <T,>(key: string, action: () => Promise<T>): Promise<T | null> => {
+    setActionBusy(key);
+    try {
+      const result = await action();
+      setError(null);
+      return result;
+    } catch (reason) {
+      setError(errorMessage(reason));
+      return null;
+    } finally {
+      setActionBusy(null);
+    }
+  };
+
+  const reloadTask = async (id: string) => {
+    const next = await api.task(id);
+    setDetail(next);
+  };
+
+  const openWorkday = async () => {
+    await runAction('open-workday', async () => {
+      await api.openWorkday();
+      await loadOverview();
+    });
+  };
+
+  const enterToday = async (id: string) => {
+    await runAction(`enter:${id}`, async () => {
+      await api.enterToday(id);
+      await Promise.all([loadOverview(), loadTasks(), reloadTask(id)]);
+    });
+  };
+
+  const removeWorkLog = async (workLogId: string, taskId: string) => {
+    await runAction(`remove:${workLogId}`, async () => {
+      await api.removeWorkLog(workLogId);
+      await Promise.all([loadOverview(), loadTasks(), reloadTask(taskId)]);
+    });
+  };
+
+  const updateTask = async (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => {
+    const updated = await runAction(`update:${id}`, async () => {
+      const next = await api.updateTask(id, payload);
+      setDetail(next);
+      await Promise.all([loadOverview(), loadTasks()]);
+      return next;
+    });
+    return Boolean(updated);
+  };
+
+  const updateTaskMessage = async (
+    taskId: string,
+    messageId: string,
+    payload: { keywordOverride?: string | null; primary?: boolean },
+  ) => {
+    const updated = await runAction(`message:${messageId}`, async () => {
+      const next = await api.updateTaskMessage(taskId, messageId, payload);
+      setDetail(next);
+      await Promise.all([loadOverview(), loadTasks()]);
+      return next;
+    });
+    return Boolean(updated);
+  };
+
+  const attachMessage = async (taskId: string, messageId: string) => {
+    const updated = await runAction(`attach:${taskId}`, async () => {
+      const next = await api.addTaskMessage(taskId, messageId);
+      setDetail(next);
+      await Promise.all([loadOverview(), loadTasks()]);
+      return next;
+    });
+    return Boolean(updated);
+  };
+
+  const convertQueueItem = async (payload: {
+    openMessageId: string;
+    title?: string;
+    keywordOverride?: string | null;
+    enterToday?: boolean;
+    keepFavorite?: boolean;
+  }) => {
+    const result = await runAction(`convert:${payload.openMessageId}`, async () => {
+      const result = await api.createTask(payload);
+      setActiveStatus('todo');
+      setFocusTaskId(result.task.id);
+      setDetail(result.detail);
+      await Promise.all([loadOverview(), api.tasks('todo', sort, filter).then((res) => setTasks(res.items))]);
+      return result;
+    });
+    if (result?.favoriteCancel?.attempted && !result.favoriteCancel.ok) {
+      setError(`任务已创建，但取消钉钉收藏失败（${result.favoriteCancel.code || '未知原因'}）。可稍后在钉钉中手动取消收藏。`);
+    }
+    return result?.task.id ?? null;
+  };
+
+  const ignoreQueueItem = async (openMessageId: string) => {
+    await runAction(`ignore:${openMessageId}`, async () => {
+      await api.ignoreQueue(openMessageId);
+      await loadOverview();
+    });
+  };
+
+  const createManualTask = async (payload: { title: string; note?: string | null; enterToday?: boolean }) => {
+    const result = await runAction('create-manual', async () => {
+      const created = await api.createTask(payload);
+      setActiveStatus('todo');
+      setFocusTaskId(created.task.id);
+      setDetail(created.detail);
+      await Promise.all([loadOverview(), api.tasks('todo', sort, filter).then((res) => setTasks(res.items))]);
+      return created;
+    });
+    return result?.task.id ?? null;
+  };
+
+  const changeStatus = async (status: TaskStatus) => {
+    setActiveStatus(status);
+    try {
+      await api.savePrefs({ aTab: status });
+    } catch (reason) {
+      setError(`页签偏好保存失败：${errorMessage(reason)}`);
+    }
+  };
+
+  const toggleDate = async (date: string) => {
+    const next = expandedDate === date ? null : date;
+    preferredDateRef.current = next;
+    setExpandedDate(next);
+    try {
+      await api.savePrefs({ bOpenDate: next });
+    } catch (reason) {
+      setError(`日期偏好保存失败：${errorMessage(reason)}`);
+    }
+  };
+
+  const syncQueue = async () => {
+    setSyncing(true);
+    try {
+      const result = await api.refreshQueue();
+      await refreshAll();
+      if (result.ingest.incomplete) setError('采集结果可能不完整，请检查 dws 输出与队列状态。');
+      else setError(null);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const updateRatio = (axis: 'v' | 'h', clientX: number, clientY: number) => {
+    const element = workspaceRef.current;
+    if (!element) return;
+    const rect = element.getBoundingClientRect();
+    const current = splitterRef.current;
+    let next: SplitterRatio;
+    if (axis === 'v') {
+      const usable = Math.max(1, rect.width - 8);
+      const minRatio = Math.min(0.45, 240 / usable);
+      const maxRatio = Math.max(0.55, 1 - 240 / usable);
+      const ratio = Math.min(maxRatio, Math.max(minRatio, (clientX - rect.left) / usable));
+      next = { ...current, vRatio: ratio };
+    } else {
+      const usable = Math.max(1, rect.height - 8);
+      const minRatio = Math.min(0.55, 300 / usable);
+      const maxRatio = Math.max(0.65, 1 - 180 / usable);
+      const ratio = Math.min(maxRatio, Math.max(minRatio, (clientY - rect.top) / usable));
+      next = { ...current, hRatio: ratio };
+    }
+    splitterRef.current = next;
+    setSplitter(next);
+  };
+
+  const startDrag = (axis: 'v' | 'h', event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragRef.current = { axis, pointerId: event.pointerId };
+    try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* 测试环境或浏览器不支持捕获 */ }
+  };
+
+  const moveDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    updateRatio(drag.axis, event.clientX, event.clientY);
+  };
+
+  const endDrag = async (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    try { event.currentTarget.releasePointerCapture?.(event.pointerId); } catch { /* 已释放 */ }
+    try {
+      await api.savePrefs({ splitter: splitterRef.current });
+    } catch (reason) {
+      setError(`布局偏好保存失败：${errorMessage(reason)}`);
+    }
+  };
+
+  const resetSplitter = async () => {
+    splitterRef.current = DEFAULT_SPLITTER;
+    setSplitter(DEFAULT_SPLITTER);
+    try {
+      await api.savePrefs({ splitter: DEFAULT_SPLITTER });
+    } catch (reason) {
+      setError(`布局偏好保存失败：${errorMessage(reason)}`);
     }
   };
 
@@ -124,6 +375,9 @@ export default function App() {
               待归类 <strong>{board.queueCount}</strong>
             </span>
           )}
+          <button type="button" className="sync-button" onClick={() => void syncQueue()} disabled={syncing || refreshing}>
+            {syncing ? '同步中…' : '同步收藏'}
+          </button>
           <button type="button" className="refresh-button" onClick={() => void refreshAll()} disabled={refreshing}>
             {refreshing ? '刷新中…' : '刷新'}
           </button>
@@ -132,21 +386,41 @@ export default function App() {
 
       {error && (
         <div className="error-banner" role="alert">
-          <span>读取失败：{error}</span>
+          <span>{error}</span>
           <button type="button" onClick={() => setError(null)}>关闭</button>
         </div>
       )}
 
-      <main className="workspace">
+      <main
+        ref={workspaceRef}
+        className="workspace"
+        style={{
+          gridTemplateColumns: `minmax(240px, ${splitter.vRatio}fr) 8px minmax(240px, ${1 - splitter.vRatio}fr)`,
+          gridTemplateRows: `minmax(300px, ${splitter.hRatio}fr) 8px minmax(180px, ${1 - splitter.hRatio}fr)`,
+        }}
+      >
         <WorkdayPanel
           board={board}
           workdays={workdays}
           expandedDate={expandedDate}
           focusTaskId={focusTaskId}
-          onToggleDate={(date) => setExpandedDate((current) => (current === date ? null : date))}
+          actionBusy={actionBusy}
+          onToggleDate={(date) => void toggleDate(date)}
           onSelectTask={(id) => void selectTask(id)}
+          onOpenWorkday={() => void openWorkday()}
+          onRemoveWorkLog={(workLogId, taskId) => void removeWorkLog(workLogId, taskId)}
         />
-        <div className="vertical-split" aria-hidden="true" />
+        <div
+          className="vertical-split"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="调整工作日与任务列表宽度，双击恢复默认"
+          onPointerDown={(event) => startDrag('v', event)}
+          onPointerMove={moveDrag}
+          onPointerUp={(event) => void endDrag(event)}
+          onPointerCancel={(event) => void endDrag(event)}
+          onDoubleClick={() => void resetSplitter()}
+        />
         <TaskPanel
           activeStatus={activeStatus}
           counts={board?.counts ?? {}}
@@ -158,14 +432,40 @@ export default function App() {
           queue={board?.queue ?? []}
           queueCount={board?.queueCount ?? 0}
           loading={loadingTasks}
-          onStatusChange={setActiveStatus}
+          actionBusy={actionBusy}
+          hasWorkday={Boolean(board?.hasWorkday)}
+          onStatusChange={(status) => void changeStatus(status)}
           onSortChange={setSort}
           onFilterChange={setFilter}
           onSelectTask={(id) => void selectTask(id)}
+          onEnterToday={(id) => void enterToday(id)}
+          onConvert={(payload) => convertQueueItem(payload)}
+          onIgnore={(id) => void ignoreQueueItem(id)}
+          onCreateManual={createManualTask}
         />
-        <div className="horizontal-split" aria-hidden="true" />
+        <div
+          className="horizontal-split"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="调整上方区域与详情高度，双击恢复默认"
+          onPointerDown={(event) => startDrag('h', event)}
+          onPointerMove={moveDrag}
+          onPointerUp={(event) => void endDrag(event)}
+          onPointerCancel={(event) => void endDrag(event)}
+          onDoubleClick={() => void resetSplitter()}
+        />
         <div className="detail-wrap">
-          <TaskDetailPanel task={detail} loading={loadingDetail} />
+          <TaskDetailPanel
+            task={detail}
+            loading={loadingDetail}
+            actionBusy={actionBusy}
+            hasWorkday={Boolean(board?.hasWorkday)}
+            linkableMessages={board?.queue ?? []}
+            onUpdateTask={updateTask}
+            onUpdateMessage={updateTaskMessage}
+            onAttachMessage={attachMessage}
+            onEnterToday={(id) => void enterToday(id)}
+          />
         </div>
       </main>
     </div>

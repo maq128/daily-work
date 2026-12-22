@@ -6,30 +6,52 @@ interface Props {
   workdays: WorkdayGroup[];
   expandedDate: string | null;
   focusTaskId: string | null;
+  actionBusy: string | null;
   onToggleDate: (date: string) => void;
   onSelectTask: (id: string) => void;
+  onOpenWorkday: () => void;
+  onRemoveWorkLog: (workLogId: string, taskId: string) => void;
 }
 
 function TaskRow({
   task,
   focused,
+  workLogId,
+  actionBusy,
   onSelect,
+  onRemoveWorkLog,
 }: {
   task: TaskSummary;
   focused: boolean;
+  workLogId?: string | null;
+  actionBusy?: string | null;
   onSelect: (id: string) => void;
+  onRemoveWorkLog?: (workLogId: string, taskId: string) => void;
 }) {
   return (
-    <button
-      type="button"
-      className={`day-task ${focused ? 'focused' : ''}`}
-      aria-pressed={focused}
-      onClick={() => onSelect(task.id)}
-    >
-      <span className={`status-dot status-${task.status}`} aria-hidden="true" />
-      <span className="day-task-title">{task.title}</span>
-      <span className={`status-chip status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
-    </button>
+    <div className={`day-task ${focused ? 'focused' : ''}`}>
+      <button
+        type="button"
+        className="day-task-main"
+        aria-pressed={focused}
+        onClick={() => onSelect(task.id)}
+      >
+        <span className={`status-dot status-${task.status}`} aria-hidden="true" />
+        <span className="day-task-title">{task.title}</span>
+        <span className={`status-chip status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
+      </button>
+      {workLogId && onRemoveWorkLog && (
+        <button
+          type="button"
+          className="day-remove"
+          disabled={actionBusy === `remove:${workLogId}`}
+          title="解除当天引用"
+          onClick={() => onRemoveWorkLog(workLogId, task.id)}
+        >
+          {actionBusy === `remove:${workLogId}` ? '…' : '移出'}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -38,8 +60,11 @@ export function WorkdayPanel({
   workdays,
   expandedDate,
   focusTaskId,
+  actionBusy,
   onToggleDate,
   onSelectTask,
+  onOpenWorkday,
+  onRemoveWorkLog,
 }: Props) {
   const focusedInCarried = Boolean(focusTaskId && board?.carried.some((task) => task.id === focusTaskId));
   return (
@@ -49,9 +74,19 @@ export function WorkdayPanel({
           <p className="eyebrow">B · 每日情况</p>
           <h2>工作日</h2>
         </div>
-        <div className={`workday-indicator ${board?.hasWorkday ? 'open' : ''}`}>
-          <span aria-hidden="true" />
-          {board?.hasWorkday ? '今日已开工' : '今日未开工'}
+        <div className="workday-header-actions">
+          <div className={`workday-indicator ${board?.hasWorkday ? 'open' : ''}`}>
+            <span aria-hidden="true" />
+            {board?.hasWorkday ? '今日已开工' : '今日未开工'}
+          </div>
+          <button
+            type="button"
+            className="open-workday-button"
+            disabled={!board || Boolean(board.hasWorkday) || actionBusy === 'open-workday'}
+            onClick={onOpenWorkday}
+          >
+            {actionBusy === 'open-workday' ? '开工中…' : board?.hasWorkday ? '已开工' : '开工'}
+          </button>
         </div>
       </div>
 
@@ -108,7 +143,10 @@ export function WorkdayPanel({
                           key={task.id}
                           task={task}
                           focused={focusTaskId === task.id}
+                          workLogId={task.workLogId}
+                          actionBusy={actionBusy}
                           onSelect={onSelectTask}
+                          onRemoveWorkLog={onRemoveWorkLog}
                         />
                       ))}
                     </div>

@@ -1,9 +1,22 @@
+import { useEffect, useState } from 'react';
+import { copyText, openOriginalMessage } from './clipboard';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
-import type { MessageSnapshot, TaskDetail } from './types';
+import type { MessageSnapshot, QueueItem, TaskDetail, TaskStatus } from './types';
 
 interface Props {
   task: TaskDetail | null;
   loading: boolean;
+  actionBusy: string | null;
+  hasWorkday: boolean;
+  linkableMessages: QueueItem[];
+  onUpdateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => Promise<boolean>;
+  onUpdateMessage: (
+    taskId: string,
+    messageId: string,
+    payload: { keywordOverride?: string | null; primary?: boolean },
+  ) => Promise<boolean>;
+  onAttachMessage: (taskId: string, messageId: string) => Promise<boolean>;
+  onEnterToday: (id: string) => void;
 }
 
 function MediaView({ message }: { message: MessageSnapshot }) {
@@ -33,7 +46,47 @@ function MediaView({ message }: { message: MessageSnapshot }) {
   );
 }
 
-function MessageCard({ message }: { message: MessageSnapshot }) {
+function MessageCard({
+  taskId,
+  message,
+  actionBusy,
+  onUpdateMessage,
+}: {
+  taskId: string;
+  message: MessageSnapshot;
+  actionBusy: string | null;
+  onUpdateMessage: Props['onUpdateMessage'];
+}) {
+  const [hint, setHint] = useState<string | null>(null);
+  const [manualKeyword, setManualKeyword] = useState<string | null>(null);
+  const [keywordEditing, setKeywordEditing] = useState(false);
+  const [keywordValue, setKeywordValue] = useState(message.keyword ?? '');
+  const keyword = message.keyword?.trim() || '';
+  const messageBusy = actionBusy === `message:${message.openMessageId}`;
+
+  useEffect(() => {
+    setKeywordValue(message.keyword ?? '');
+  }, [message.keyword]);
+
+  const handleCopy = async (openAfter: boolean) => {
+    if (!keyword) {
+      if (openAfter && message.primary) {
+        setHint('该消息没有定位词，进群后可按发送人 + 日期查找。');
+        openOriginalMessage(message.openMessageId);
+      }
+      return;
+    }
+    const copied = await copyText(keyword);
+    if (!copied) {
+      setManualKeyword(keyword);
+      setHint('自动复制失败，请手动复制下面的定位词。');
+      return;
+    }
+    setManualKeyword(null);
+    setHint(openAfter ? '定位词已复制，进群后粘贴到群搜索框。' : '定位词已复制。');
+    if (openAfter && message.primary) openOriginalMessage(message.openMessageId);
+  };
+
   return (
     <article className={`message-card ${message.primary ? 'primary' : ''}`}>
       <div className="message-meta">
@@ -55,11 +108,108 @@ function MessageCard({ message }: { message: MessageSnapshot }) {
           <code>{message.keyword}</code>
         </div>
       )}
+      <div className="message-actions">
+        {keyword && (
+          <button type="button" className="mini-action" onClick={() => void handleCopy(false)}>
+            复制定位词
+          </button>
+        )}
+        {message.primary && (
+          <>
+            {keyword && (
+              <button type="button" className="mini-action primary" onClick={() => void handleCopy(true)}>
+                复制并打开原群
+              </button>
+            )}
+            <button type="button" className="mini-action" onClick={() => void handleCopy(true)}>
+              打开原群
+            </button>
+          </>
+        )}
+        <button type="button" className="mini-action" onClick={() => setKeywordEditing((value) => !value)}>
+          {keywordEditing ? '收起定位词' : '修改定位词'}
+        </button>
+        {!message.primary && (
+          <button
+            type="button"
+            className="mini-action"
+            disabled={messageBusy}
+            onClick={() => void onUpdateMessage(taskId, message.openMessageId, { primary: true })}
+          >
+            {messageBusy ? '切换中…' : '设为主引用'}
+          </button>
+        )}
+      </div>
+      {keywordEditing && (
+        <form
+          className="keyword-edit-form"
+          aria-label="修改定位词"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void onUpdateMessage(taskId, message.openMessageId, {
+              keywordOverride: keywordValue.trim() || null,
+            }).then((ok) => { if (ok) setKeywordEditing(false); });
+          }}
+        >
+          <input
+            aria-label="任务定位词"
+            value={keywordValue}
+            maxLength={60}
+            onChange={(event) => setKeywordValue(event.target.value)}
+            placeholder="留空恢复自动定位词"
+          />
+          <button type="submit" className="mini-action primary" disabled={messageBusy}>
+            {messageBusy ? '保存中…' : '保存定位词'}
+          </button>
+          <button type="button" className="mini-action" onClick={() => setKeywordEditing(false)}>取消</button>
+        </form>
+      )}
+      {hint && <p className="copy-hint" role="status">{hint}</p>}
+      {manualKeyword && (
+        <label className="manual-copy-box">
+          <span>手动复制</span>
+          <input
+            aria-label="手动复制定位词"
+            readOnly
+            value={manualKeyword}
+            onFocus={(event) => event.currentTarget.select()}
+            onClick={(event) => event.currentTarget.select()}
+          />
+        </label>
+      )}
     </article>
   );
 }
 
-export function TaskDetailPanel({ task, loading }: Props) {
+export function TaskDetailPanel({
+  task,
+  loading,
+  actionBusy,
+  hasWorkday,
+  linkableMessages,
+  onUpdateTask,
+  onUpdateMessage,
+  onAttachMessage,
+  onEnterToday,
+}: Props) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState('');
+  const [note, setNote] = useState('');
+  const [status, setStatus] = useState<TaskStatus>('todo');
+  const [attachMessageId, setAttachMessageId] = useState('');
+
+  useEffect(() => {
+    if (!task) {
+      setEditing(false);
+      return;
+    }
+    setTitle(task.title);
+    setNote(task.note ?? '');
+    setStatus(task.status);
+    setEditing(false);
+    setAttachMessageId('');
+  }, [task?.id, task?.updatedAt]);
+
   if (loading) {
     return (
       <section className="panel detail-panel" aria-label="任务详情">
@@ -89,8 +239,60 @@ export function TaskDetailPanel({ task, loading }: Props) {
           <span className={`status-pill status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
           <span className="source-pill">{task.source === 'manual' ? '手动任务' : '收藏转入'}</span>
           {task.favoriteCleared && <span className="source-pill">收藏已清理</span>}
+          <button
+            type="button"
+            className="mini-action primary"
+            disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
+            title={hasWorkday ? '排入今天的工作日' : '请先在 B 面板点击「开工」'}
+            onClick={() => onEnterToday(task.id)}
+          >
+            {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}
+          </button>
+          <button type="button" className="mini-action" onClick={() => setEditing((value) => !value)}>
+            {editing ? '收起编辑' : '编辑'}
+          </button>
         </div>
       </header>
+
+      {editing && (
+        <form
+          className="task-edit-form"
+          aria-label="编辑任务"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!title.trim()) return;
+            void onUpdateTask(task.id, {
+              title: title.trim(),
+              note: note.trim() ? note : null,
+              ...(status !== task.status ? { status } : {}),
+            }).then((ok) => { if (ok) setEditing(false); });
+          }}
+        >
+          <label className="edit-title-field">
+            <span>标题</span>
+            <input value={title} onChange={(event) => setTitle(event.target.value)} required />
+          </label>
+          <label>
+            <span>状态</span>
+            <select value={status} onChange={(event) => setStatus(event.target.value as TaskStatus)}>
+              <option value="todo">待处理</option>
+              <option value="doing" disabled>处理中（由排入工作日产生）</option>
+              <option value="done">已处理</option>
+              <option value="hold">搁置</option>
+            </select>
+          </label>
+          <label className="edit-note-field">
+            <span>备注</span>
+            <textarea value={note} rows={2} onChange={(event) => setNote(event.target.value)} placeholder="补充上下文或后续动作" />
+          </label>
+          <div className="edit-actions">
+            <button type="submit" className="mini-action primary" disabled={actionBusy === `update:${task.id}`}>
+              {actionBusy === `update:${task.id}` ? '保存中…' : '保存'}
+            </button>
+            <button type="button" className="mini-action" onClick={() => setEditing(false)}>取消</button>
+          </div>
+        </form>
+      )}
 
       <div className="detail-content">
         <div className="detail-main">
@@ -104,11 +306,45 @@ export function TaskDetailPanel({ task, loading }: Props) {
               <h3>聊天记录快照</h3>
               <span>{task.messages.length} 条</span>
             </div>
+            {linkableMessages.length > 0 && (
+              <div className="attach-message-box">
+                <select
+                  aria-label="选择要关联的收藏消息"
+                  value={attachMessageId}
+                  onChange={(event) => setAttachMessageId(event.target.value)}
+                >
+                  <option value="">选择待归类收藏…</option>
+                  {linkableMessages.map((item) => (
+                    <option key={item.openMessageId} value={item.openMessageId}>
+                      {item.groupTitle || '未知群聊'} · {item.suggestion || item.text || '无文本'}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="mini-action"
+                  disabled={!attachMessageId || actionBusy === `attach:${task.id}`}
+                  onClick={() => {
+                    void onAttachMessage(task.id, attachMessageId).then((ok) => { if (ok) setAttachMessageId(''); });
+                  }}
+                >
+                  {actionBusy === `attach:${task.id}` ? '关联中…' : '关联到任务'}
+                </button>
+              </div>
+            )}
             {task.messages.length === 0 ? (
               <p className="note-text empty">该任务尚未关联聊天消息。</p>
             ) : (
               <div className="message-list">
-                {task.messages.map((message) => <MessageCard key={message.id} message={message} />)}
+                {task.messages.map((message) => (
+                  <MessageCard
+                    key={message.id}
+                    taskId={task.id}
+                    message={message}
+                    actionBusy={actionBusy}
+                    onUpdateMessage={onUpdateMessage}
+                  />
+                ))}
               </div>
             )}
           </section>

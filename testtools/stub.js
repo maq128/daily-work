@@ -57,6 +57,10 @@ if (key === 'chat +flag-cancel') {
   }));
   process.exit(0);
 }
+if (key === 'chat +chat-invite-url') {
+  out(JSON.stringify({ success: true, result: { inviteUrl: 'https://qr.dingtalk.com/action/joingroup?code=stub' } }));
+  process.exit(0);
+}
 out(JSON.stringify({ success: true, result: {} }));
 `;
 

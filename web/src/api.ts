@@ -41,12 +41,66 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   board: () => request<BoardResponse>('/api/board'),
   workdays: () => request<WorkdaysResponse>('/api/workdays'),
+  prefs: () => request<Record<string, unknown>>('/api/prefs'),
+  savePrefs: (prefs: Record<string, unknown>) => request<{ ok: true }>('/api/prefs', {
+    method: 'PUT',
+    body: JSON.stringify(prefs),
+  }),
   tasks: (status: TaskStatus, sort: 'updated' | 'created', q = '') => {
     const params = new URLSearchParams({ status, sort });
     if (q.trim()) params.set('q', q.trim());
     return request<TasksResponse>(`/api/tasks?${params.toString()}`);
   },
   task: (id: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`),
+  openWorkday: () => request<Record<string, unknown>>('/api/workday/open', { method: 'POST', body: '{}' }),
+  enterToday: (id: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}/enter`, {
+    method: 'POST',
+    body: '{}',
+  }),
+  removeWorkLog: (id: string) => request<{ workLogId: string; sessionDeleted: boolean }>(
+    `/api/work-logs/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  ),
+  createTask: (payload: {
+    openMessageId?: string;
+    title?: string;
+    note?: string | null;
+    enterToday?: boolean;
+    keepFavorite?: boolean;
+    keywordOverride?: string | null;
+  }) => request<{
+    task: { id: string };
+    detail: TaskDetail;
+    favoriteCancel?: { attempted: boolean; ok?: boolean; code?: string | null };
+  }>('/api/tasks', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => (
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  ),
+  addTaskMessage: (taskId: string, messageId: string, primary = false) => (
+    request<TaskDetail>(`/api/tasks/${encodeURIComponent(taskId)}/messages`, {
+      method: 'POST',
+      body: JSON.stringify({ messageId, role: 'context', primary }),
+    })
+  ),
+  updateTaskMessage: (
+    taskId: string,
+    messageId: string,
+    payload: { keywordOverride?: string | null; primary?: boolean },
+  ) => request<TaskDetail>(
+    `/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(messageId)}`,
+    { method: 'PATCH', body: JSON.stringify(payload) },
+  ),
+  ignoreQueue: (openMessageId: string) => request<{ ok: true }>('/api/queue/ignore', {
+    method: 'POST',
+    body: JSON.stringify({ openMessageId }),
+  }),
+  refreshQueue: () => request<{ ingest: { read: number; incomplete: boolean }; queueCount: number }>(
+    '/api/queue/refresh',
+    { method: 'POST', body: '{}' },
+  ),
   mutate: <T>(path: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown) => request<T>(path, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),

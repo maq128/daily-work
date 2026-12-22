@@ -1,0 +1,165 @@
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(fileURLToPath(new URL('../../', import.meta.url)));
+const { makeStub, cleanup, favoritesPayload } = require(path.join(root, 'testtools', 'stub.js'));
+
+function findBrowser() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ].filter(Boolean);
+  const hit = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!hit) throw new Error('未找到 Chrome/Edge；可通过 CHROME_PATH 指定浏览器可执行文件');
+  return hit;
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForHealth(base, child) {
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`后端提前退出：${child.exitCode}`);
+    try {
+      const response = await fetch(`${base}/healthz`);
+      if (response.ok) return;
+    } catch {
+      // 服务尚未开始监听
+    }
+    await new Promise((resolve) => setTimeout(resolve, 120));
+  }
+  throw new Error('等待后端启动超时');
+}
+
+async function waitForPref(base, predicate, timeout = 5000) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    last = await fetch(`${base}/api/prefs`).then((response) => response.json());
+    if (predicate(last)) return last;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(`布局偏好未按预期保存：${JSON.stringify(last)}`);
+}
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dwq-e2e-data-'));
+const stub = makeStub();
+const port = await freePort();
+const base = `http://127.0.0.1:${port}`;
+let server;
+let browser;
+const serverLogs = [];
+
+try {
+  server = spawn(process.execPath, ['src/server.js'], {
+    cwd: root,
+    env: {
+      ...process.env,
+      DATA_DIR: dataDir,
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      USER_TZ: 'UTC',
+      DWQ_DWS_BIN: stub.bin,
+      STUB_FAVORITES: favoritesPayload(),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  server.stdout.on('data', (chunk) => serverLogs.push(String(chunk)));
+  server.stderr.on('data', (chunk) => serverLogs.push(String(chunk)));
+  await waitForHealth(base, server);
+
+  browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 980 } });
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: base });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+
+  await page.goto(base, { waitUntil: 'networkidle' });
+  await page.getByRole('heading', { name: '日常清单' }).waitFor();
+  await page.getByText('今日未开工').waitFor();
+
+  await page.getByRole('button', { name: '开工', exact: true }).click();
+  await page.getByText('今日已开工').waitFor();
+
+  await page.getByRole('button', { name: '同步收藏' }).click();
+  await page.getByText('stub demo-stub-marker 待办内容').first().waitFor();
+  await page.getByRole('button', { name: '转为任务' }).click();
+  await page.getByLabel('任务标题').fill('E2E 任务');
+  await page.getByRole('button', { name: '确认创建' }).click();
+  await page.getByRole('heading', { name: 'E2E 任务' }).waitFor();
+
+  const detail = page.getByLabel('任务详情');
+  await detail.getByRole('button', { name: '排入今天' }).click();
+  await detail.getByText('处理中', { exact: true }).waitFor();
+  await page.getByLabel('每日任务情况').getByText('E2E 任务').waitFor();
+
+  await detail.getByRole('button', { name: '编辑' }).click();
+  const editForm = detail.getByRole('form', { name: '编辑任务' });
+  await editForm.getByLabel('标题').fill('E2E 任务已更新');
+  await editForm.getByLabel('备注').fill('浏览器端到端验证');
+  await editForm.getByRole('button', { name: '保存' }).click();
+  await page.getByRole('heading', { name: 'E2E 任务已更新' }).waitFor();
+  await detail.getByText('浏览器端到端验证').waitFor();
+
+  await detail.getByRole('button', { name: '复制定位词' }).click();
+  await detail.getByRole('status').waitFor();
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(clipboard, 'demo-stub-marker');
+
+  const separator = page.getByRole('separator', { name: /调整工作日/ });
+  const box = await separator.boundingBox();
+  assert.ok(box);
+  await page.mouse.move(box.x + box.width / 2, box.y + 120);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 90, box.y + 120, { steps: 6 });
+  await page.mouse.up();
+  await waitForPref(base, (prefs) => prefs.splitter?.vRatio > 0.38);
+  await separator.dblclick();
+  await waitForPref(base, (prefs) => Math.abs(prefs.splitter?.vRatio - 0.34) < 0.01);
+
+  assert.deepEqual(pageErrors, []);
+  if (process.env.E2E_SCREENSHOT) {
+    await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
+  }
+  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 复制定位词 → 分隔条拖拽与复位');
+} catch (error) {
+  if (serverLogs.length) console.error(serverLogs.join(''));
+  throw error;
+} finally {
+  if (browser) await browser.close().catch(() => {});
+  if (server) {
+    server.kill();
+    await new Promise((resolve) => {
+      if (server.exitCode !== null) return resolve();
+      const timer = setTimeout(resolve, 3000);
+      server.once('exit', () => { clearTimeout(timer); resolve(); });
+    });
+  }
+  cleanup(stub);
+  fs.rmSync(dataDir, { recursive: true, force: true });
+}

@@ -15,7 +15,9 @@
     "restore": "node scripts/restore.js",
     "web:dev": "npm --prefix web run dev",
     "web:typecheck": "npm --prefix web run typecheck",
-    "web:build": "npm --prefix web run build"
+    "web:build": "npm --prefix web run build",
+    "web:test": "npm --prefix web test",
+    "web:e2e": "npm --prefix web run e2e"
   },
   "engines": {
     "node": ">=22.5"
