@@ -154,7 +154,6 @@ function installFetch(state: MockState) {
         title?: string;
         note?: string | null;
         enterToday?: boolean;
-        keywordOverride?: string;
         keepFavorite?: boolean;
       };
       const manual = !payload.openMessageId;
@@ -174,7 +173,7 @@ function installFetch(state: MockState) {
           msgType: 'text',
           text: '请把这条消息转成任务',
           media: [],
-          keyword: payload.keywordOverride || '示例消息',
+          keyword: '示例消息',
           primary: true,
           sourceValid: true,
           role: 'source',
@@ -254,12 +253,9 @@ function installFetch(state: MockState) {
     const messageMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/messages\/([^/]+)$/);
     if (messageMatch && method === 'PATCH') {
       const messageId = decodeURIComponent(messageMatch[2]);
-      const payload = body as { keywordOverride?: string | null; primary?: boolean };
+      const payload = body as { primary?: boolean };
       let messages = state.detail.messages.map((message) => {
         if (message.openMessageId !== messageId) return message;
-        if (Object.prototype.hasOwnProperty.call(payload, 'keywordOverride')) {
-          return { ...message, keyword: payload.keywordOverride ?? null };
-        }
         return message;
       });
       if (payload.primary) {
@@ -364,7 +360,7 @@ describe('M2 三面板交互', () => {
     expect(patch?.body).toEqual({ title: '任务一改名', note: '补充备注', status: 'done' });
   });
 
-  it('把待归类收藏转为任务，支持任务级定位词并保留收藏', async () => {
+  it('把待归类收藏转为任务并保留收藏', async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
@@ -373,9 +369,6 @@ describe('M2 三面板交互', () => {
     const convertTitle = within(taskPanel).getByLabelText('任务标题');
     await user.clear(convertTitle);
     await user.type(convertTitle, '新任务');
-    const keyword = within(taskPanel).getByLabelText('定位词');
-    await user.clear(keyword);
-    await user.type(keyword, '专属定位词');
     await user.click(within(taskPanel).getByLabelText('保留钉钉收藏'));
     await user.click(within(taskPanel).getByRole('button', { name: '确认创建' }));
 
@@ -384,7 +377,6 @@ describe('M2 三面板交互', () => {
     expect(create?.body).toMatchObject({
       openMessageId: 'msg-q==',
       title: '新任务',
-      keywordOverride: '专属定位词',
       keepFavorite: true,
     });
   });
@@ -528,7 +520,7 @@ describe('M2 三面板交互', () => {
     ))).toBe(true));
   });
 
-  it('按任务修改定位词并切换主引用', async () => {
+  it('切换主引用且不再提供定位词编辑入口', async () => {
     state.detail.messages.push({
       id: 'm2',
       openMessageId: 'msg-2==',
@@ -552,16 +544,7 @@ describe('M2 三面板交互', () => {
     await screen.findByRole('heading', { name: '任务一' });
     const detail = screen.getByLabelText('任务详情');
 
-    await user.click(within(detail).getAllByRole('button', { name: '修改定位词' })[0]);
-    const keywordInput = within(detail).getByLabelText('任务定位词');
-    await user.clear(keywordInput);
-    await user.type(keywordInput, '新定位词');
-    await user.click(within(detail).getByRole('button', { name: '保存定位词' }));
-    await waitFor(() => expect(state.calls.some((call) => (
-      call.method === 'PATCH' && call.url.includes('/messages/msg-1%3D%3D')
-    ))).toBe(true));
-    expect(state.calls.find((call) => call.url.includes('/messages/msg-1%3D%3D'))?.body)
-      .toEqual({ keywordOverride: '新定位词' });
+    expect(within(detail).queryByRole('button', { name: '修改定位词' })).not.toBeInTheDocument();
 
     await user.click(within(detail).getByRole('button', { name: '设为主引用' }));
     await waitFor(() => expect(state.detail.messages.find((message) => message.openMessageId === 'msg-2==')?.primary).toBe(true));

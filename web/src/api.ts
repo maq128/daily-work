@@ -67,7 +67,6 @@ export const api = {
     note?: string | null;
     enterToday?: boolean;
     keepFavorite?: boolean;
-    keywordOverride?: string | null;
   }) => request<{
     task: { id: string };
     detail: TaskDetail;
@@ -88,7 +87,7 @@ export const api = {
   updateTaskMessage: (
     taskId: string,
     messageId: string,
-    payload: { keywordOverride?: string | null; primary?: boolean },
+    payload: { primary?: boolean },
   ) => request<TaskDetail>(
     `/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(messageId)}`,
     { method: 'PATCH', body: JSON.stringify(payload) },

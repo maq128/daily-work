@@ -47,8 +47,7 @@ function upsertChatMessage(m, at) {
   return id;
 }
 
-// §8.3 步骤 3：独特性要对着"同群近期消息"算，否则 'www'、'这个功能' 这类词会赢过真正独特的片段。
-// corpus 参数一直存在但从未被喂过数据 —— 那次是唯一性打分形同虚设的根因
+// 保留同群近期文本查询工具；当前定位词直接清洗正文，不再依赖语料打分。
 function corpusFor(cid, excludeMessageId, limit = 200) {
   if (!cid) return [];
   return db().prepare(
@@ -84,7 +83,7 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], inval
       const text = rich.text || f.text || null;
       const cid = f.openConversationId;
       const title = convTitle.get(cid) || rich.groupTitle || f.groupTitle || null;
-      const kwInfo = text ? keyword.extract(text, { corpus: corpusFor(cid, f.openMessageId) }) : null;
+      const kwInfo = text ? keyword.extract(text) : null;
       const mid = upsertChatMessage({
         openMessageId: f.openMessageId,
         openConversationId: cid,
@@ -185,11 +184,8 @@ function queueCount({ includeDropped = false } = {}) {
 
 // 定位词质量标记：直接用入库时算好的值（queue 读取若重算一遍，会与打分时的语料语境不一致）
 const DEGRADED_HINT = {
-  'no-text': '该条无可搜索文本（图片/文件消息）：进群后按发送人 + 日期翻找',
-  short: '定位词过短，群内可能命中多条：建议改用更独特的片段',
-  noisy: '定位词含较多低信息词：建议手工覆盖，或用发送人 + 日期翻找',
-  'low-uniqueness': '原文过短或低信息：可手工覆盖定位词',
-  overridden: null,
+  'no-text': '该条没有可搜索文本，进群后按发送人 + 日期查找',
+  short: '定位词较短，群内可能命中多条，可结合发送人 + 日期查找',
   ok: null,
 };
 
@@ -214,15 +210,12 @@ function suggestTitle(text) {
 }
 
 // 转为任务（FR-D3/D11/D15）；返回 needsFavoriteCancel 交给调用方执行取消收藏
-function convert({ openMessageId, title, enterToday = false, keepFavorite = false, keywordOverride = null, at = new Date() } = {}) {
+function convert({ openMessageId, title, enterToday = false, keepFavorite = false, at = new Date() } = {}) {
   if (!openMessageId) throw Object.assign(new Error('MESSAGE_REQUIRED'), { code: 'MESSAGE_REQUIRED' });
   const ts = iso(at);
   const out = tx(() => {
     const cm = db().prepare('SELECT * FROM chat_message WHERE open_message_id = ?').get(openMessageId);
     if (!cm) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND' });
-
-    // §8.3：用户手工指定的定位词属于当前任务，不污染共用同一消息的其他任务。
-    const kw = String(keywordOverride || '').trim().slice(0, 60);
 
     const finalTitle = (title && title.trim()) || suggestTitle(cm.snapshot_text) || '（未命名任务）';
     const task = sm.createTask({ title: finalTitle, source: 'favorite', at: new Date(ts) });
@@ -231,10 +224,6 @@ function convert({ openMessageId, title, enterToday = false, keepFavorite = fals
       `INSERT INTO task_message (task_id, message_id, role, is_primary, added_at)
        VALUES (?, ?, 'source', 1, ?) ON CONFLICT (task_id, message_id) DO NOTHING`
     ).run(task.id, cm.id, ts);
-    if (kw) {
-      db().prepare('UPDATE task_message SET keyword_override = ? WHERE task_id = ? AND message_id = ?')
-        .run(kw, task.id, cm.id);
-    }
 
     if (enterToday) sm.enterWorkday(task.id, localDateStr(new Date(ts)), new Date(ts));
 
@@ -279,9 +268,9 @@ function addTaskMessage(taskId, { messageId, role = 'context', primary = false }
   });
 }
 
-// 按任务修改定位词覆盖和主引用（§9.3-6）；不修改消息级默认值。
-function updateTaskMessage(taskId, messageRef, { keywordOverride, primary } = {}) {
-  if (keywordOverride === undefined && primary === undefined) {
+// 切换任务主引用（§9.3-6）。
+function updateTaskMessage(taskId, messageRef, { primary } = {}) {
+  if (primary === undefined) {
     throw Object.assign(new Error('无可更新字段'), { code: 'BAD_REQUEST', http: 400 });
   }
   if (primary !== undefined && typeof primary !== 'boolean') {
@@ -294,14 +283,6 @@ function updateTaskMessage(taskId, messageRef, { keywordOverride, primary } = {}
     if (!msg) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND', http: 404 });
     const link = db().prepare('SELECT * FROM task_message WHERE task_id = ? AND message_id = ?').get(taskId, msg.id);
     if (!link) throw Object.assign(new Error('MESSAGE_NOT_LINKED'), { code: 'MESSAGE_NOT_LINKED', http: 404 });
-    if (keywordOverride !== undefined) {
-      if (keywordOverride !== null && typeof keywordOverride !== 'string') {
-        throw Object.assign(new Error('keywordOverride 必须是字符串或 null'), { code: 'BAD_REQUEST', http: 400 });
-      }
-      const value = keywordOverride === null ? null : keywordOverride.trim().slice(0, 60) || null;
-      db().prepare('UPDATE task_message SET keyword_override = ? WHERE task_id = ? AND message_id = ?')
-        .run(value, taskId, msg.id);
-    }
     if (primary === true) {
       db().prepare('UPDATE task_message SET is_primary = 0 WHERE task_id = ?').run(taskId);
       db().prepare('UPDATE task_message SET is_primary = 1 WHERE task_id = ? AND message_id = ?').run(taskId, msg.id);

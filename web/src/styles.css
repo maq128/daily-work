@@ -1343,30 +1343,6 @@ button {
   border-top: 1px dashed #e3e8ec;
 }
 
-.keyword-edit-form {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 7px;
-}
-
-.keyword-edit-form input {
-  flex: 1;
-  min-width: 0;
-  border: 1px solid #d4dde3;
-  border-radius: 6px;
-  padding: 5px 7px;
-  background: #fff;
-  color: var(--ink);
-  font-size: 10px;
-  outline: none;
-}
-
-.keyword-edit-form input:focus {
-  border-color: #82aaa4;
-  box-shadow: 0 0 0 2px rgba(31, 111, 104, 0.1);
-}
-
 .attach-message-box {
   display: flex;
   gap: 6px;

@@ -9,7 +9,7 @@
     "start": "node src/server.js",
     "migrate": "node src/migrate.js",
     "doctor": "node src/doctor.js",
-    "test": "node --test",
+    "test": "node --test \"test/*.test.js\"",
     "smoke": "node scripts/e2e-smoke.js",
     "backup": "node scripts/backup.js",
     "restore": "node scripts/restore.js",

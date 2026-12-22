@@ -24,7 +24,6 @@ interface Props {
   onConvert: (payload: {
     openMessageId: string;
     title?: string;
-    keywordOverride?: string | null;
     enterToday?: boolean;
     keepFavorite?: boolean;
   }) => Promise<string | null>;
@@ -56,7 +55,6 @@ export function TaskPanel({
 }: Props) {
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const [convertTitle, setConvertTitle] = useState('');
-  const [convertKeyword, setConvertKeyword] = useState('');
   const [convertEnterToday, setConvertEnterToday] = useState(false);
   const [convertKeepFavorite, setConvertKeepFavorite] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
@@ -67,7 +65,6 @@ export function TaskPanel({
   const openConvert = (item: QueueItem) => {
     setConvertingId(item.openMessageId);
     setConvertTitle(item.suggestion || '');
-    setConvertKeyword(item.keyword || '');
     setConvertEnterToday(false);
     setConvertKeepFavorite(false);
   };
@@ -76,7 +73,6 @@ export function TaskPanel({
     const id = await onConvert({
       openMessageId: item.openMessageId,
       title: convertTitle.trim() || undefined,
-      keywordOverride: convertKeyword.trim() || null,
       enterToday: convertEnterToday,
       keepFavorite: convertKeepFavorite,
     });
@@ -266,14 +262,6 @@ export function TaskPanel({
                         value={convertTitle}
                         onChange={(event) => setConvertTitle(event.target.value)}
                         placeholder="任务标题"
-                      />
-                    </label>
-                    <label>
-                      <span>定位词</span>
-                      <input
-                        value={convertKeyword}
-                        onChange={(event) => setConvertKeyword(event.target.value)}
-                        placeholder="可留空自动提取"
                       />
                     </label>
                     <label className="check-row">

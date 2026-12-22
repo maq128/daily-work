@@ -17,7 +17,7 @@ const lastClosed = (taskId) => db().prepare(
   'SELECT end_at FROM session WHERE task_id = ? AND end_at IS NOT NULL ORDER BY end_at DESC LIMIT 1'
 ).get(taskId);
 const primaryMessage = (taskId) => db().prepare(
-  `SELECT cm.*, tm.role, tm.keyword_override, tm.is_primary
+  `SELECT cm.*, tm.role, tm.is_primary
      FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
     WHERE tm.task_id = ?
     ORDER BY tm.is_primary DESC, tm.added_at DESC LIMIT 1`
@@ -229,7 +229,7 @@ function shapeTask(row, extra = {}) {
       senderName: msg.sender_name,
       msgTime: msg.msg_time,
       text: msg.snapshot_text,
-      keyword: msg.keyword_override || msg.jump_keyword || null,
+      keyword: msg.jump_keyword || null,
       sourceValid: Boolean(msg.source_valid),
     } : null,
     ...extra,
@@ -306,7 +306,7 @@ function detail(taskId) {
   return tx(() => {
     const sessions = db().prepare('SELECT * FROM session WHERE task_id = ? ORDER BY start_at DESC').all(taskId);
     const messages = db().prepare(
-      `SELECT tm.role, tm.is_primary, tm.keyword_override, cm.*
+      `SELECT tm.role, tm.is_primary, cm.*
          FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
         WHERE tm.task_id = ? ORDER BY tm.is_primary DESC, tm.added_at DESC`
     ).all(taskId);
@@ -322,7 +322,7 @@ function detail(taskId) {
         id: m.id, openMessageId: m.open_message_id, openConversationId: m.open_conversation_id,
         groupTitle: m.group_title, senderName: m.sender_name, msgTime: m.msg_time, msgType: m.msg_type,
         text: m.snapshot_text, media: safeJson(m.snapshot_media),
-        keyword: m.keyword_override || m.jump_keyword || null,
+        keyword: m.jump_keyword || null,
         primary: Boolean(m.is_primary), sourceValid: Boolean(m.source_valid), role: m.role,
       })),
       history: hist.map((h) => ({ from: h.from_status, to: h.to_status, reason: h.reason, at: h.at })),

@@ -146,7 +146,7 @@ try {
   await page.getByText('今日已开工').waitFor();
 
   await page.getByRole('button', { name: '同步收藏' }).click();
-  await page.getByText('stub demo-stub-marker 待办内容').first().waitFor();
+  await page.getByText('stub demo stub marker 待办内容').first().waitFor();
   await page.getByRole('button', { name: '转为任务' }).click();
   await page.getByLabel('任务标题').fill('E2E 任务');
   await page.getByRole('button', { name: '确认创建' }).click();
@@ -208,7 +208,7 @@ try {
   await popup.waitForEvent('close', { timeout: 12000 });
   assert.equal(popup.isClosed(), true, '交接窗口应在宽限期后自动关闭');
   const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-  assert.equal(clipboard, 'demo-stub-marker');
+  assert.equal(clipboard, 'stub demo stub marker 待办内容');
 
   const separator = page.getByRole('separator', { name: /调整工作日/ });
   const box = await separator.boundingBox();

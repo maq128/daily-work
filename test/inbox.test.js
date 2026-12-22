@@ -36,7 +36,7 @@ test('摄入 → 队列（读取链路与快照）', () => {
   assert.equal(q[0].openMessageId, mid);
   assert.equal(q[0].groupTitle, 'demo-tool', '群名从 conversations 补齐');
   assert.equal(q[0].senderName, '成员丙');
-  assert.ok(q[0].keyword && q[0].keyword.includes('demo-tool'), '入库即生成定位词');
+  assert.equal(q[0].keyword, '下周用demo tool同步tasks列表', '入库即按正文清洗生成定位词');
   assert.ok(q[0].suggestion, '预填标题建议');
   assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM conversation_map').get().n, 1);
 });

@@ -135,7 +135,6 @@ app.post('/api/tasks', wrapAsync(async (req, res) => {
   const out = inbox.convert({
     openMessageId, title, enterToday,
     keepFavorite: Boolean(keepFavorite),
-    keywordOverride: (req.body || {}).keywordOverride || null,
   });
   const msg = out.detail.messages[0] || {};
   let favoriteCancel = { attempted: false };
@@ -258,9 +257,11 @@ app.use((e, req, res, next) => (e ? err(res, e) : next()));
 function start() {
   dbm.migrate();
   const backfill = require('./backfill').runOnce();   // 裸串时间一次性回填（§12.4.4-3）
+  const keywordBackfill = require('./backfill').runKeywordOnce();
   const server = app.listen(cfg.port, cfg.host, () => {
     const bf = backfill.skipped ? '' : `  msg_time 回填 ${backfill.changed}/${backfill.scanned} 行`;
-    process.stdout.write(`daily-work listening on http://${cfg.host}:${cfg.port}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}\n`);
+    const kf = keywordBackfill.skipped ? '' : `  keyword 回填 ${keywordBackfill.changed}/${keywordBackfill.scanned} 行`;
+    process.stdout.write(`daily-work listening on http://${cfg.host}:${cfg.port}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}${kf}\n`);
   });
   const shutdown = () => server.close(() => { dbm.close(); process.exit(0); });
   process.on('SIGINT', shutdown);

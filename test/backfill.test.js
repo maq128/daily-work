@@ -64,4 +64,19 @@ test('runOnce 幂等：第二次直接跳过并留下记账', () => {
   assert.ok(meta && JSON.parse(meta.value).at, '应记录完成时间与统计');
 });
 
+test('已有消息按正文清洗规则回填定位词，并保持幂等', () => {
+  dbm.db().prepare(
+    `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_text, jump_keyword, degraded, fetched_at)
+     VALUES ('kw1', 'm-kw1', 'cidB==', '@成员甲(成员甲) 请用 demo-tool 检查，随后更新文档！', 'old-keyword', 'noisy', '2026-12-22T00:00:00.000Z')`
+  ).run();
+  const r1 = backfill.runKeywordOnce();
+  assert.equal(typeof r1.changed, 'number');
+  const row = dbm.db().prepare('SELECT jump_keyword, degraded FROM chat_message WHERE id = ?').get('kw1');
+  assert.equal(row.jump_keyword, '请用 demo tool 检查 随后更新文档');
+  assert.equal(row.degraded, null);
+  const r2 = backfill.runKeywordOnce();
+  assert.equal(r2.skipped, true);
+  assert.equal(backfill.normalizeKeywords().changed, 0);
+});
+
 test('teardown', () => { dbm.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });

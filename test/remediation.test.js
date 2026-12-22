@@ -24,7 +24,7 @@ test('本地午夜开工的任务不会同时出现在今日项和延续项', ()
   assert.equal(board.carried.some((x) => x.id === t.id), false);
 });
 
-test('定位词覆盖按任务隔离，重采默认值不会污染其他任务', () => {
+test('自动清洗定位词在共享消息的任务间保持一致，重复采集结果稳定', () => {
   const at = new Date('2026-12-22T01:00:00.000Z');
   inbox.ingestBundle({
     favorites: [{ openMessageId: 'm-review==', openConversationId: 'c-review==', tagCode: 'assetCateTagUntagged' }],
@@ -36,14 +36,20 @@ test('定位词覆盖按任务隔离，重采默认值不会污染其他任务',
     paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'review', at,
   });
   const original = dbm.db().prepare('SELECT jump_keyword FROM chat_message WHERE open_message_id = ?').get('m-review==').jump_keyword;
-  const a = inbox.convert({ openMessageId: 'm-review==', keywordOverride: 'only-for-task-a', at });
+  assert.equal(original, '请用 demo tool 检查列表同步问题');
+  const a = inbox.convert({ openMessageId: 'm-review==', at });
   const b = inbox.convert({ openMessageId: 'm-review==', title: 'task-b', at });
-  assert.equal(a.detail.messages[0].keyword, 'only-for-task-a');
+  assert.equal(a.detail.messages[0].keyword, original);
   assert.equal(b.detail.messages[0].keyword, original);
-  assert.notEqual(b.detail.messages[0].keyword, 'only-for-task-a');
-  const rows = dbm.db().prepare('SELECT task_id, keyword_override FROM task_message WHERE task_id IN (?, ?)').all(a.task.id, b.task.id);
-  assert.equal(rows.find((r) => r.task_id === a.task.id).keyword_override, 'only-for-task-a');
-  assert.equal(rows.find((r) => r.task_id === b.task.id).keyword_override, null);
+  inbox.ingestBundle({
+    favorites: [{ openMessageId: 'm-review==', openConversationId: 'c-review==', tagCode: 'assetCateTagUntagged' }],
+    messages: [{
+      openMessageId: 'm-review==', openConversationId: 'c-review==', senderName: '成员丙',
+      msgTime: '2026-12-22T09:00:00+08:00', msgType: 'text', text: '请用 demo-tool 检查列表同步问题',
+    }],
+    conversations: [{ openConversationId: 'c-review==', title: 'demo-tool', corpId: 'demoOrg' }],
+    paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'review-2', at,
+  });
   assert.equal(dbm.db().prepare('SELECT jump_keyword FROM chat_message WHERE open_message_id = ?').get('m-review==').jump_keyword, original);
 });
 

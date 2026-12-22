@@ -15,7 +15,7 @@ interface Props {
   onUpdateMessage: (
     taskId: string,
     messageId: string,
-    payload: { keywordOverride?: string | null; primary?: boolean },
+    payload: { primary?: boolean },
   ) => Promise<boolean>;
   onAttachMessage: (taskId: string, messageId: string) => Promise<boolean>;
   onEnterToday: (id: string) => void;
@@ -67,13 +67,7 @@ function MessageCard({
   onUpdateMessage: Props['onUpdateMessage'];
   onPreview: (image: PreviewImage) => void;
 }) {
-  const [keywordEditing, setKeywordEditing] = useState(false);
-  const [keywordValue, setKeywordValue] = useState(message.keyword ?? '');
   const messageBusy = actionBusy === `message:${message.openMessageId}`;
-
-  useEffect(() => {
-    setKeywordValue(message.keyword ?? '');
-  }, [message.keyword]);
 
   return (
     <article className={`message-card ${message.primary ? 'primary' : ''}`}>
@@ -96,11 +90,8 @@ function MessageCard({
           <code>{message.keyword}</code>
         </div>
       )}
-      <div className="message-actions">
-        <button type="button" className="mini-action" onClick={() => setKeywordEditing((value) => !value)}>
-          {keywordEditing ? '收起定位词' : '修改定位词'}
-        </button>
-        {!message.primary && (
+      {!message.primary && (
+        <div className="message-actions">
           <button
             type="button"
             className="mini-action"
@@ -109,31 +100,7 @@ function MessageCard({
           >
             {messageBusy ? '切换中…' : '设为主引用'}
           </button>
-        )}
-      </div>
-      {keywordEditing && (
-        <form
-          className="keyword-edit-form"
-          aria-label="修改定位词"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void onUpdateMessage(taskId, message.openMessageId, {
-              keywordOverride: keywordValue.trim() || null,
-            }).then((ok) => { if (ok) setKeywordEditing(false); });
-          }}
-        >
-          <input
-            aria-label="任务定位词"
-            value={keywordValue}
-            maxLength={60}
-            onChange={(event) => setKeywordValue(event.target.value)}
-            placeholder="留空恢复自动定位词"
-          />
-          <button type="submit" className="mini-action primary" disabled={messageBusy}>
-            {messageBusy ? '保存中…' : '保存定位词'}
-          </button>
-          <button type="button" className="mini-action" onClick={() => setKeywordEditing(false)}>取消</button>
-        </form>
+        </div>
       )}
     </article>
   );

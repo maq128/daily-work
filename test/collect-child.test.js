@@ -62,7 +62,7 @@ test('stub dws：路径 1 端到端可读能入库（验证 await + 解析契约
     assert.equal(parsed.body.queue[0].openMessageId, 'msgStub==');
     assert.equal(parsed.body.queue[0].openConversationId, 'cidStub==');
     assert.equal(parsed.body.queue[0].senderName, '成员丙');
-    assert.match(parsed.body.queue[0].keyword || '', /demo-stub-marker/, '定位词应在入库时生成');
+    assert.match(parsed.body.queue[0].keyword || '', /demo stub marker/, '定位词应在入库时按正文清洗生成');
   } finally { cleanup(stub); }
 });
 

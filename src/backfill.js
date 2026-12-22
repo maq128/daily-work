@@ -5,9 +5,11 @@
 const dbm = require('./db');
 const { db } = dbm;
 const { cfg, wallToIso } = require('./config');
+const keyword = require('./keyword');
 
 const NAIVE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/; // 无 Z、无 ±HH:MM
 const FLAG = 'backfill:msg_time_offset@1';
+const KEYWORD_FLAG = 'backfill:keyword_cleaned@1';
 
 function isNaive(v) {
   if (v === null || v === undefined) return false;
@@ -43,4 +45,30 @@ function runOnce() {
   return result;
 }
 
-module.exports = { normalizeMsgTimes, runOnce, isNaive, FLAG };
+function normalizeKeywords() {
+  const handle = db();
+  const rows = handle.prepare('SELECT id, snapshot_text, jump_keyword, degraded FROM chat_message').all();
+  const upd = handle.prepare('UPDATE chat_message SET jump_keyword = ?, degraded = ? WHERE id = ?');
+  let changed = 0;
+  handle.transaction(() => {
+    for (const row of rows) {
+      const result = keyword.extract(row.snapshot_text || '');
+      if (row.jump_keyword === result.keyword && row.degraded === result.degraded) continue;
+      upd.run(result.keyword, result.degraded, row.id);
+      changed += 1;
+    }
+  })();
+  return { scanned: rows.length, changed };
+}
+
+function runKeywordOnce() {
+  const handle = db();
+  handle.exec('CREATE TABLE IF NOT EXISTS dwq_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  if (handle.prepare('SELECT 1 AS x FROM dwq_meta WHERE key = ?').get(KEYWORD_FLAG)) return { skipped: true };
+  const result = normalizeKeywords();
+  handle.prepare('INSERT INTO dwq_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(KEYWORD_FLAG, JSON.stringify({ ...result, at: new Date().toISOString() }));
+  return result;
+}
+
+module.exports = { normalizeMsgTimes, runOnce, normalizeKeywords, runKeywordOnce, isNaive, FLAG, KEYWORD_FLAG };

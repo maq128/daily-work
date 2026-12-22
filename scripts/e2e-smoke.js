@@ -52,9 +52,12 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
 
   const q = (await get('/api/board')).queue;
   assert.equal(q.length, 1);
-  assert.ok(q[0].keyword.includes('demo-stub-marker'), '定位词自动提取');
+  assert.equal(q[0].keyword, 'stub demo stub marker 待办内容', '定位词应直接来自正文清洗');
+  ok('定位词简单清洗');
+  assert.equal(q[0].degraded.level, 'ok');
+  assert.ok(Array.isArray(q[0].alternatives));
   assert.equal(q[0].groupTitle, 'demo-tool');
-  ok('queue + 定位词 + 群名');
+  ok('queue + 群名 + degraded');
 
   const c1 = await send('/api/tasks', { openMessageId: 'msgStub==', enterToday: false });
   assert.equal(c1.json.needsFavoriteCancel, true, JSON.stringify(c1.json));
@@ -100,25 +103,6 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
   assert.equal(doc.db.ok, true);
   assert.equal(doc.config.loopback, true);
   ok('doctor 端点（integrity ok / loopback）');
-
-  // 0.2.7：定位词质量标记与手工覆盖入口必须在 API 上可见
-  {
-    const q = (await get('/api/board')).queue[0];
-    if (q) {
-      if (!q.degraded || typeof q.degraded.level !== 'string') throw new Error('queue 项缺少 degraded 结构');
-      if (!Array.isArray(q.alternatives)) throw new Error('queue 项缺少 alternatives 数组');
-    }
-    // 用同一批已入库的消息（m1==）再建一个任务：验证"一条消息可派生多个任务"与手工覆盖定位词
-    const r = await send('/api/tasks', { openMessageId: 'msgStub==', keywordOverride: '手工定位片段', title: '覆盖测试' });
-    if (r.status !== 200) throw new Error('keywordOverride 应可用: ' + JSON.stringify(r.json || r.status));
-    const det = await get('/api/tasks/' + r.json.task.id);
-    const msg = det.messages.find((m) => m.openMessageId === 'msgStub==');
-    if (!msg || msg.keyword !== '手工定位片段') throw new Error('覆盖后的定位词未生效: ' + JSON.stringify(msg));
-    if (!msg.primary) throw new Error('convert 应把首条关联置为主引用');
-    const first = await get('/api/tasks/' + c1.json.task.id);
-    if (first.messages[0].keyword === '手工定位片段') throw new Error('任务级定位词覆盖污染了另一任务');
-    ok('degraded 标记 + 任务级定位词隔离 + 多任务共用同一消息');
-  }
 
   srv.close();
   dbm.close();

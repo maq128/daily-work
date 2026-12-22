@@ -191,7 +191,7 @@ export default function App() {
   const updateTaskMessage = async (
     taskId: string,
     messageId: string,
-    payload: { keywordOverride?: string | null; primary?: boolean },
+    payload: { primary?: boolean },
   ) => {
     const updated = await runAction(`message:${messageId}`, async () => {
       const next = await api.updateTaskMessage(taskId, messageId, payload);
@@ -215,7 +215,6 @@ export default function App() {
   const convertQueueItem = async (payload: {
     openMessageId: string;
     title?: string;
-    keywordOverride?: string | null;
     enterToday?: boolean;
     keepFavorite?: boolean;
   }) => {
