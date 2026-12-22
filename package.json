@@ -12,7 +12,10 @@
     "test": "node --test",
     "smoke": "node scripts/e2e-smoke.js",
     "backup": "node scripts/backup.js",
-    "restore": "node scripts/restore.js"
+    "restore": "node scripts/restore.js",
+    "web:dev": "npm --prefix web run dev",
+    "web:typecheck": "npm --prefix web run typecheck",
+    "web:build": "npm --prefix web run build"
   },
   "engines": {
     "node": ">=22.5"

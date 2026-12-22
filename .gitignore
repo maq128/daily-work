@@ -1,5 +1,7 @@
 # 依赖
 node_modules/
+web/dist/
+web/*.tsbuildinfo
 
 # 数据与凭据：整目录含全部群聊原文与图片，绝不入库（§11.1、§11.5）
 data/

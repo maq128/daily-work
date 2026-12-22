@@ -1,6 +1,6 @@
-# 日常工作记录（daily-work）· 0.3.0
+# 日常工作记录（daily-work）· 0.3.0 + M2 只读第一版
 
-本机单人工作记录服务，当前包含数据层、状态机、收件箱、本机 `dws` 采集、媒体快照、备份恢复和 M2 所需读取接口。**尚未包含前端三面板界面**。
+本机单人工作记录服务，当前包含数据层、状态机、收件箱、本机 `dws` 采集、媒体快照、备份恢复和 M2 读取接口，并提供 React + TypeScript + Vite 的 A/B/C 只读前端第一版。
 
 0.3.0 整改：默认使用 `better-sqlite3`；移除 Runner 推送模式和 `DWQ_INGEST_KEY`；服务只允许回环监听；补齐任务级定位词、时区延续、开工校验、媒体落盘与成套备份恢复。
 
@@ -36,6 +36,9 @@ daily-work/
 ├─ scripts/backup.js         数据库 + 媒体目录成套备份
 ├─ scripts/restore.js        哈希校验后恢复到指定目录
 ├─ scripts/collect-probe.js  路径 1 子进程探针（供 test/collect-child）
+├─ web/                      M2 前端（React + TypeScript + Vite）
+│  ├─ src/                   A 任务列表、B 工作日、C 任务详情与 API 客户端
+│  └─ dist/                  生产构建产物（不提交 Git）
 └─ test/                     node:test 单测
 ```
 
@@ -47,8 +50,9 @@ Set-Location .\daily-work
 # 0) 先确认 Node 版本 ≥ 22.5
 node -v
 
-# 1) 安装依赖（express + better-sqlite3）
+# 1) 安装后端与前端依赖（express + better-sqlite3 + React/Vite）
 npm install
+npm --prefix web install
 
 # 2) dws（已装可跳过；组织需已开启「CLI 访问管理」）
 npm install -g dingtalk-workspace-cli --registry=https://registry.npmmirror.com
@@ -63,8 +67,11 @@ npm test                 # 当前 86 项全部通过
 npm run smoke            # 期望 SMOKEPASS 13
 
 # 4) 启动
-npm start                # http://127.0.0.1:8787/healthz
+npm run web:build        # 构建前端到 web/dist
+npm start                # 打开 http://127.0.0.1:8787/
 ```
+
+前端开发时可分别启动后端与 Vite：终端一执行 `npm start`，终端二执行 `npm run web:dev`，访问 `http://127.0.0.1:5173/`；Vite 会把 `/api`、`/go`、`/healthz` 代理到 `127.0.0.1:8787`。`npm run web:typecheck` 可单独做类型检查。
 
 `npm run doctor` 会逐项打印 `PASS/FAIL`：SQLite 建库与 `integrity_check`、`PRAGMA foreign_keys=ON` 是否真生效、WAL、`USER_TZ`、监听地址合规、`DWQ_PROFILE` 是否配置且与本机 profile 匹配、`dws` 是否存在、`doctor` 是否通过、是否已登录、未标签收藏能否读取。任一 FAIL 都带原因提示。
 
@@ -151,7 +158,8 @@ npm start                # http://127.0.0.1:8787/healthz
 
 ## 9. 尚未实现（后续阶段）
 
-- M2：React + TypeScript + Vite 三面板界面、倒 T 分隔条、焦点联动、写操作接入
+- M2 已完成第一版只读界面：A/B/C 三面板、状态页签、工作日抽屉、焦点联动、任务详情、消息快照与媒体预览
+- M2 后续：可拖拽分隔条与比例持久化、开工/转任务/改标题/状态切换等写操作接入
 - M3：`/go` 前端接入、定位词剪贴板一键、L2 兜底文案
 - 真实 `dws --download-resources` 下载字段仍需在目标机器用一条真实收藏验证；当前自动化使用符合公开契约的桩
 - 公网部署、真正登录会话与 HTTPS 尚未实现，当前版本主动禁止非回环监听

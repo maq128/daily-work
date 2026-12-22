@@ -2,6 +2,8 @@
 // HTTP 服务：业务 API + 采集调度 + /go 进群链接端点（§10.1、§11.2）
 const express = require('express');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const { cfg, LOOPBACK, todayLocal } = require('./config');
 const dbm = require('./db');
 const { db } = dbm;
@@ -35,6 +37,7 @@ const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', 
 
 const app = express();
 app.disable('x-powered-by');
+const WEB_DIST = path.resolve(__dirname, '..', 'web', 'dist');
 
 function loopbackHost(hostHeader) {
   let host = String(hostHeader || '').trim().toLowerCase();
@@ -237,6 +240,17 @@ app.get('/api/doctor', wrap((req, res) => {
   },
   });
 }));
+
+if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
+  app.use(express.static(WEB_DIST, { index: false }));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/go/') || req.path === '/healthz') {
+      return next();
+    }
+    res.set('Cache-Control', 'no-cache');
+    return res.sendFile(path.join(WEB_DIST, 'index.html'));
+  });
+}
 
 // 无凭据读取类端点统一 JSON 错误，不泄漏堆栈（§11.5）
 app.use((e, req, res, next) => (e ? err(res, e) : next()));
