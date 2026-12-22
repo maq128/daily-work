@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { copyText, navigateExternalWindow, prepareExternalWindow } from './clipboard';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
+import { ImageLightbox } from './ImageLightbox';
+import type { PreviewImage } from './ImageLightbox';
 import type { MessageSnapshot, QueueItem, TaskDetail, TaskStatus } from './types';
 
 interface Props {
@@ -19,7 +21,7 @@ interface Props {
   onEnterToday: (id: string) => void;
 }
 
-function MediaView({ message }: { message: MessageSnapshot }) {
+function MediaView({ message, onPreview }: { message: MessageSnapshot; onPreview: (image: PreviewImage) => void }) {
   if (!message.media?.length) return null;
   return (
     <div className="media-grid">
@@ -33,9 +35,15 @@ function MediaView({ message }: { message: MessageSnapshot }) {
         }
         const url = `/api/media/${encodeURIComponent(media.key)}`;
         return isImageMedia(media.type, media.key) ? (
-          <a key={media.key} className="media-image-link" href={url} target="_blank" rel="noreferrer">
+          <button
+            key={media.key}
+            type="button"
+            className="media-image-link"
+            aria-label={`预览图片 ${index + 1}`}
+            onClick={() => onPreview({ src: url, alt: `消息附件 ${index + 1}` })}
+          >
             <img src={url} alt={`消息附件 ${index + 1}`} />
-          </a>
+          </button>
         ) : (
           <a key={media.key} className="media-file-link" href={url} target="_blank" rel="noreferrer">
             打开附件 {index + 1}
@@ -51,55 +59,21 @@ function MessageCard({
   message,
   actionBusy,
   onUpdateMessage,
+  onPreview,
 }: {
   taskId: string;
   message: MessageSnapshot;
   actionBusy: string | null;
   onUpdateMessage: Props['onUpdateMessage'];
+  onPreview: (image: PreviewImage) => void;
 }) {
-  const [hint, setHint] = useState<string | null>(null);
-  const [manualKeyword, setManualKeyword] = useState<string | null>(null);
   const [keywordEditing, setKeywordEditing] = useState(false);
   const [keywordValue, setKeywordValue] = useState(message.keyword ?? '');
-  const keyword = message.keyword?.trim() || '';
   const messageBusy = actionBusy === `message:${message.openMessageId}`;
 
   useEffect(() => {
     setKeywordValue(message.keyword ?? '');
   }, [message.keyword]);
-
-  const handleCopy = async (openAfter: boolean) => {
-    if (!keyword) return;
-    const handoffWindow = openAfter && message.primary ? prepareExternalWindow() : null;
-    const copied = await copyText(keyword);
-    if (!copied) {
-      try { handoffWindow?.close(); } catch { /* 窗口可能已被浏览器关闭 */ }
-      setManualKeyword(keyword);
-      setHint('自动复制失败，请手动复制下面的定位词。');
-      return;
-    }
-    setManualKeyword(null);
-    if (openAfter && message.primary) {
-      const opened = navigateExternalWindow(message.openMessageId, handoffWindow);
-      setHint(opened
-        ? '定位词已复制，已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
-        : '定位词已复制，但浏览器阻止了新窗口。请允许弹出窗口后点击“打开原群”重试。');
-      return;
-    }
-    setHint('定位词已复制。');
-  };
-
-  const handleOpenOnly = () => {
-    if (!message.primary) return;
-    const opened = navigateExternalWindow(message.openMessageId);
-    if (!opened) {
-      setHint('浏览器阻止了新窗口，请允许弹出窗口后重试。');
-      return;
-    }
-    setHint(keyword
-      ? '已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
-      : '该消息没有定位词，进群后可按发送人 + 日期查找。');
-  };
 
   return (
     <article className={`message-card ${message.primary ? 'primary' : ''}`}>
@@ -115,7 +89,7 @@ function MessageCard({
         </div>
       </div>
       <p className="message-text">{message.text || '该消息没有文本快照。'}</p>
-      <MediaView message={message} />
+      <MediaView message={message} onPreview={onPreview} />
       {message.keyword && (
         <div className="message-keyword">
           <span>定位词</span>
@@ -123,23 +97,6 @@ function MessageCard({
         </div>
       )}
       <div className="message-actions">
-        {keyword && (
-          <button type="button" className="mini-action" onClick={() => void handleCopy(false)}>
-            复制定位词
-          </button>
-        )}
-        {message.primary && (
-          <>
-            {keyword && (
-              <button type="button" className="mini-action primary" onClick={() => void handleCopy(true)}>
-                复制并打开原群
-              </button>
-            )}
-            <button type="button" className="mini-action" onClick={handleOpenOnly}>
-              打开原群
-            </button>
-          </>
-        )}
         <button type="button" className="mini-action" onClick={() => setKeywordEditing((value) => !value)}>
           {keywordEditing ? '收起定位词' : '修改定位词'}
         </button>
@@ -178,19 +135,6 @@ function MessageCard({
           <button type="button" className="mini-action" onClick={() => setKeywordEditing(false)}>取消</button>
         </form>
       )}
-      {hint && <p className="copy-hint" role="status">{hint}</p>}
-      {manualKeyword && (
-        <label className="manual-copy-box">
-          <span>手动复制</span>
-          <input
-            aria-label="手动复制定位词"
-            readOnly
-            value={manualKeyword}
-            onFocus={(event) => event.currentTarget.select()}
-            onClick={(event) => event.currentTarget.select()}
-          />
-        </label>
-      )}
     </article>
   );
 }
@@ -211,8 +155,17 @@ export function TaskDetailPanel({
   const [note, setNote] = useState('');
   const [status, setStatus] = useState<TaskStatus>('todo');
   const [attachMessageId, setAttachMessageId] = useState('');
+  const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
+  const [handoffHint, setHandoffHint] = useState<string | null>(null);
+  const [manualKeyword, setManualKeyword] = useState<string | null>(null);
+  const primaryMessage = task?.messages.find((message) => message.primary) ?? null;
+  const primaryKeyword = primaryMessage?.keyword?.trim() || '';
+  const closePreview = useCallback(() => setPreviewImage(null), []);
 
   useEffect(() => {
+    setPreviewImage(null);
+    setHandoffHint(null);
+    setManualKeyword(null);
     if (!task) {
       setEditing(false);
       return;
@@ -223,6 +176,31 @@ export function TaskDetailPanel({
     setEditing(false);
     setAttachMessageId('');
   }, [task?.id, task?.updatedAt]);
+
+  const handleHandoff = async () => {
+    if (!primaryMessage) return;
+    if (!primaryKeyword) {
+      const opened = navigateExternalWindow(primaryMessage.openMessageId);
+      setManualKeyword(null);
+      setHandoffHint(opened
+        ? '该消息没有定位词，已在新窗口打开原群入口；交接窗口会自动关闭，进群后可按发送人 + 日期查找。'
+        : '浏览器阻止了新窗口，请允许弹出窗口后重试。');
+      return;
+    }
+    const handoffWindow = prepareExternalWindow();
+    const copied = await copyText(primaryKeyword);
+    if (!copied) {
+      try { handoffWindow?.close(); } catch { /* 窗口可能已被浏览器关闭 */ }
+      setManualKeyword(primaryKeyword);
+      setHandoffHint('自动复制失败，请手动复制下面的定位词。');
+      return;
+    }
+    setManualKeyword(null);
+    const opened = navigateExternalWindow(primaryMessage.openMessageId, handoffWindow);
+    setHandoffHint(opened
+      ? '定位词已复制，已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
+      : '定位词已复制，但浏览器阻止了新窗口。请允许弹出窗口后重试。');
+  };
 
   if (loading) {
     return (
@@ -250,6 +228,15 @@ export function TaskDetailPanel({
           <span className="detail-id">{task.id}</span>
         </div>
         <div className="detail-summary">
+          {primaryMessage && (
+            <button
+              type="button"
+              className="mini-action primary handoff-button"
+              onClick={() => void handleHandoff()}
+            >
+              复制定位词并打开原群
+            </button>
+          )}
           <span className={`status-pill status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
           <span className="source-pill">{task.source === 'manual' ? '手动任务' : '收藏转入'}</span>
           {task.favoriteCleared && <span className="source-pill">收藏已清理</span>}
@@ -267,6 +254,20 @@ export function TaskDetailPanel({
           </button>
         </div>
       </header>
+
+      {handoffHint && <p className="copy-hint handoff-hint" role="status">{handoffHint}</p>}
+      {manualKeyword && (
+        <label className="manual-copy-box handoff-manual-copy">
+          <span>手动复制定位词</span>
+          <input
+            aria-label="手动复制定位词"
+            readOnly
+            value={manualKeyword}
+            onFocus={(event) => event.currentTarget.select()}
+            onClick={(event) => event.currentTarget.select()}
+          />
+        </label>
+      )}
 
       {editing && (
         <form
@@ -357,6 +358,7 @@ export function TaskDetailPanel({
                     message={message}
                     actionBusy={actionBusy}
                     onUpdateMessage={onUpdateMessage}
+                    onPreview={setPreviewImage}
                   />
                 ))}
               </div>
@@ -434,6 +436,7 @@ export function TaskDetailPanel({
           </section>
         </aside>
       </div>
+      {previewImage && <ImageLightbox image={previewImage} onClose={closePreview} />}
     </section>
   );
 }

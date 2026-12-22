@@ -98,6 +98,26 @@ try {
       USER_TZ: 'UTC',
       DWQ_DWS_BIN: stub.bin,
       STUB_FAVORITES: favoritesPayload(),
+      STUB_MGET: JSON.stringify({
+        success: true,
+        result: {
+          complete: true,
+          messages: [{
+            openMessageId: 'msgStub==',
+            openConversationId: 'cidStub==',
+            senderName: '成员丙',
+            msgTime: '2026-12-20T09:00:00+08:00',
+            msgType: 'image',
+            text: null,
+            resourceRefs: [{ resourceId: 'media-e2e', type: 'mediaId' }],
+          }],
+          failures: [],
+          notFoundMessageIds: [],
+        },
+      }),
+      STUB_MEDIA_ID: 'media-e2e',
+      STUB_MEDIA_NAME: 'photo.svg',
+      STUB_MEDIA_CONTENT: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="#2a8278"/><circle cx="80" cy="50" r="24" fill="#ffffff"/></svg>',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -150,13 +170,27 @@ try {
   }
   await page.setViewportSize({ width: 1440, height: 980 });
 
-  await detail.getByRole('button', { name: '复制定位词' }).click();
-  await detail.getByRole('status').waitFor();
-  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-  assert.equal(clipboard, 'demo-stub-marker');
+  await detail.getByRole('button', { name: '预览图片 1' }).click();
+  const lightbox = page.getByRole('dialog', { name: '图片预览' });
+  await lightbox.waitFor();
+  assert.equal(await lightbox.getByLabel('当前缩放比例').textContent(), '100%');
+  await lightbox.getByRole('button', { name: '放大' }).click();
+  assert.equal(await lightbox.getByLabel('当前缩放比例').textContent(), '125%');
+  const previewImage = lightbox.getByRole('img', { name: '消息附件 1' });
+  const imageBox = await previewImage.boundingBox();
+  assert.ok(imageBox);
+  await page.mouse.move(imageBox.x + imageBox.width / 2, imageBox.y + imageBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(imageBox.x + imageBox.width / 2 + 32, imageBox.y + imageBox.height / 2 + 18, { steps: 4 });
+  await page.mouse.up();
+  const imageTransform = await previewImage.evaluate((element) => element.style.transform);
+  assert.match(imageTransform, /translate\(32px, 18px\)/);
+  await lightbox.getByRole('button', { name: '关闭图片预览' }).click();
+  await lightbox.waitFor({ state: 'detached' });
 
   const existingPages = new Set(context.pages());
-  await detail.getByRole('button', { name: '复制并打开原群' }).click();
+  assert.equal(await detail.getByRole('button', { name: '复制定位词并打开原群' }).count(), 1);
+  await detail.getByRole('button', { name: '复制定位词并打开原群' }).click();
   let popup = null;
   const popupDeadline = Date.now() + 8000;
   while (!popup && Date.now() < popupDeadline) {
@@ -173,6 +207,8 @@ try {
   assert.ok(popup.url() === 'about:blank' || popup.url().includes('dingtalk.com'), popup.url());
   await popup.waitForEvent('close', { timeout: 12000 });
   assert.equal(popup.isClosed(), true, '交接窗口应在宽限期后自动关闭');
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  assert.equal(clipboard, 'demo-stub-marker');
 
   const separator = page.getByRole('separator', { name: /调整工作日/ });
   const box = await separator.boundingBox();
@@ -189,7 +225,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 复制定位词 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
+  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 顶部唯一回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

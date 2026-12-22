@@ -406,7 +406,7 @@ describe('M2 三面板交互', () => {
     expect(prefCall?.body).toEqual({ splitter: { vRatio: 0.34, hRatio: 0.57 } });
   });
 
-  it('复制并打开原群：在独立交接窗口打开短时效入口，原页面不跳转', async () => {
+  it('顶部唯一按钮复制定位词并打开原群，原页面不跳转', async () => {
     const user = userEvent.setup();
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -425,7 +425,9 @@ describe('M2 三面板交互', () => {
       const taskPanel = screen.getByLabelText('任务列表');
       await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
       await screen.findByRole('heading', { name: '任务一' });
-      await user.click(screen.getByRole('button', { name: '复制并打开原群' }));
+      const handoffButtons = screen.getAllByRole('button', { name: '复制定位词并打开原群' });
+      expect(handoffButtons).toHaveLength(1);
+      await user.click(handoffButtons[0]);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
       expect(openSpy).toHaveBeenCalledWith('about:blank', 'dwq-dingtalk-handoff', expect.stringContaining('popup=yes'));
       expect(fakePopup.location.href).toBe('/go/msg-1%3D%3D');
@@ -459,7 +461,7 @@ describe('M2 三面板交互', () => {
       const taskPanel = screen.getByLabelText('任务列表');
       await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
       await screen.findByRole('heading', { name: '任务一' });
-      await user.click(screen.getByRole('button', { name: '复制并打开原群' }));
+      await user.click(screen.getByRole('button', { name: '复制定位词并打开原群' }));
       expect(await screen.findByLabelText('手动复制定位词')).toHaveValue('示例任务');
       expect(fakePopup.close).toHaveBeenCalled();
       expect(fakePopup.location.href).toBe('');
@@ -471,27 +473,24 @@ describe('M2 三面板交互', () => {
     }
   });
 
-  it('剪贴板失败时展示可手动复制的定位词', async () => {
+  it('点击详情图片在本页浮层预览并可缩放关闭', async () => {
     const user = userEvent.setup();
-    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
-      configurable: true,
-    });
-    try {
-      render(<App />);
-      await screen.findByText('任务一');
-      const taskPanel = screen.getByLabelText('任务列表');
-      await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-      await screen.findByRole('heading', { name: '任务一' });
-      await user.click(screen.getByRole('button', { name: '复制定位词' }));
-      const manual = await screen.findByLabelText('手动复制定位词');
-      expect(manual).toHaveValue('示例任务');
-      expect(await screen.findByRole('status')).toHaveTextContent('自动复制失败');
-    } finally {
-      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
-      else Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
-    }
+    state.detail.messages[0].media = [{
+      mediaId: 'media-1', type: 'mediaId', key: 'abc.png', sha256: 'a'.repeat(64), size: 123,
+    }];
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
+    await screen.findByRole('heading', { name: '任务一' });
+    await user.click(screen.getByRole('button', { name: '预览图片 1' }));
+    const dialog = await screen.findByRole('dialog', { name: '图片预览' });
+    expect(within(dialog).getByRole('img', { name: '消息附件 1' })).toHaveAttribute('src', '/api/media/abc.png');
+    expect(within(dialog).getByLabelText('当前缩放比例')).toHaveTextContent('100%');
+    await user.click(within(dialog).getByRole('button', { name: '放大' }));
+    expect(within(dialog).getByLabelText('当前缩放比例')).toHaveTextContent('125%');
+    await user.click(within(dialog).getByRole('button', { name: '关闭图片预览' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片预览' })).not.toBeInTheDocument());
   });
 
   it('支持手动创建纯文本任务并显示详情', async () => {
