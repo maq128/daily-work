@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { copyText, openOriginalMessage } from './clipboard';
+import { copyText, navigateExternalWindow, prepareExternalWindow } from './clipboard';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
 import type { MessageSnapshot, QueueItem, TaskDetail, TaskStatus } from './types';
 
@@ -69,22 +69,36 @@ function MessageCard({
   }, [message.keyword]);
 
   const handleCopy = async (openAfter: boolean) => {
-    if (!keyword) {
-      if (openAfter && message.primary) {
-        setHint('该消息没有定位词，进群后可按发送人 + 日期查找。');
-        openOriginalMessage(message.openMessageId);
-      }
-      return;
-    }
+    if (!keyword) return;
+    const handoffWindow = openAfter && message.primary ? prepareExternalWindow() : null;
     const copied = await copyText(keyword);
     if (!copied) {
+      try { handoffWindow?.close(); } catch { /* 窗口可能已被浏览器关闭 */ }
       setManualKeyword(keyword);
       setHint('自动复制失败，请手动复制下面的定位词。');
       return;
     }
     setManualKeyword(null);
-    setHint(openAfter ? '定位词已复制，进群后粘贴到群搜索框。' : '定位词已复制。');
-    if (openAfter && message.primary) openOriginalMessage(message.openMessageId);
+    if (openAfter && message.primary) {
+      const opened = navigateExternalWindow(message.openMessageId, handoffWindow);
+      setHint(opened
+        ? '定位词已复制，已在新窗口打开原群入口，原应用页面保持不变。'
+        : '定位词已复制，但浏览器阻止了新窗口。请允许弹出窗口后点击“打开原群”重试。');
+      return;
+    }
+    setHint('定位词已复制。');
+  };
+
+  const handleOpenOnly = () => {
+    if (!message.primary) return;
+    const opened = navigateExternalWindow(message.openMessageId);
+    if (!opened) {
+      setHint('浏览器阻止了新窗口，请允许弹出窗口后重试。');
+      return;
+    }
+    setHint(keyword
+      ? '已在新窗口打开原群入口，原应用页面保持不变。'
+      : '该消息没有定位词，进群后可按发送人 + 日期查找。');
   };
 
   return (
@@ -121,7 +135,7 @@ function MessageCard({
                 复制并打开原群
               </button>
             )}
-            <button type="button" className="mini-action" onClick={() => void handleCopy(true)}>
+            <button type="button" className="mini-action" onClick={handleOpenOnly}>
               打开原群
             </button>
           </>

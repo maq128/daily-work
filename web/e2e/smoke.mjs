@@ -131,6 +131,24 @@ try {
   const clipboard = await page.evaluate(() => navigator.clipboard.readText());
   assert.equal(clipboard, 'demo-stub-marker');
 
+  const existingPages = new Set(context.pages());
+  await detail.getByRole('button', { name: '复制并打开原群' }).click();
+  let popup = null;
+  const popupDeadline = Date.now() + 8000;
+  while (!popup && Date.now() < popupDeadline) {
+    popup = context.pages().find((candidate) => !existingPages.has(candidate)) || null;
+    if (!popup) await page.waitForTimeout(100);
+  }
+  if (!popup) {
+    const hint = await detail.getByRole('status').textContent().catch(() => '');
+    throw new Error(`未打开独立交接窗口：${hint}`);
+  }
+  await page.waitForTimeout(500);
+  assert.equal(new URL(page.url()).origin, base, '原应用页面必须保持不动');
+  await page.getByRole('heading', { name: 'E2E 任务已更新' }).waitFor();
+  assert.ok(popup.url() === 'about:blank' || popup.url().includes('dingtalk.com'), popup.url());
+  await popup.close();
+
   const separator = page.getByRole('separator', { name: /调整工作日/ });
   const box = await separator.boundingBox();
   assert.ok(box);
@@ -146,7 +164,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 复制定位词 → 分隔条拖拽与复位');
+  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 复制定位词 → 新窗口交接且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

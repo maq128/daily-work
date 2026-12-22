@@ -405,12 +405,19 @@ describe('M2 三面板交互', () => {
     expect(prefCall?.body).toEqual({ splitter: { vRatio: 0.34, hRatio: 0.57 } });
   });
 
-  it('复制并打开原群：写入定位词后跳转短时效入口', async () => {
+  it('复制并打开原群：在独立交接窗口打开短时效入口，原页面不跳转', async () => {
     const user = userEvent.setup();
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+    const fakePopup = {
+      closed: false,
+      opener: window,
+      document: { title: '', body: { innerHTML: '' } },
+      location: { href: '' },
+      close: vi.fn(),
+    };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => fakePopup as unknown as Window);
     try {
       render(<App />);
       await screen.findByText('任务一');
@@ -419,8 +426,43 @@ describe('M2 三面板交互', () => {
       await screen.findByRole('heading', { name: '任务一' });
       await user.click(screen.getByRole('button', { name: '复制并打开原群' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
-      expect(openSpy).toHaveBeenCalledWith('/go/msg-1%3D%3D', '_self');
-      expect(await screen.findByRole('status')).toHaveTextContent('定位词已复制');
+      expect(openSpy).toHaveBeenCalledWith('about:blank', 'dwq-dingtalk-handoff', expect.stringContaining('popup=yes'));
+      expect(fakePopup.opener).toBeNull();
+      expect(fakePopup.location.href).toBe('/go/msg-1%3D%3D');
+      expect(await screen.findByRole('status')).toHaveTextContent('原应用页面保持不变');
+    } finally {
+      openSpy.mockRestore();
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    }
+  });
+
+  it('组合复制失败时关闭预开窗口并展示手动复制', async () => {
+    const user = userEvent.setup();
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true,
+    });
+    const fakePopup = {
+      closed: false,
+      opener: window,
+      document: { title: '', body: { innerHTML: '' } },
+      location: { href: '' },
+      close: vi.fn(),
+    };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => fakePopup as unknown as Window);
+    try {
+      render(<App />);
+      await screen.findByText('任务一');
+      const taskPanel = screen.getByLabelText('任务列表');
+      await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
+      await screen.findByRole('heading', { name: '任务一' });
+      await user.click(screen.getByRole('button', { name: '复制并打开原群' }));
+      expect(await screen.findByLabelText('手动复制定位词')).toHaveValue('示例任务');
+      expect(fakePopup.close).toHaveBeenCalled();
+      expect(fakePopup.location.href).toBe('');
+      expect(openSpy).toHaveBeenCalledTimes(1);
     } finally {
       openSpy.mockRestore();
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
