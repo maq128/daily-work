@@ -260,6 +260,11 @@ export default function App() {
     }
   };
 
+  const selectTaskFromB = async (id: string, status: TaskStatus) => {
+    await changeStatus(status);
+    await selectTask(id);
+  };
+
   const toggleDate = async (date: string) => {
     const next = expandedDate === date ? null : date;
     preferredDateRef.current = next;
@@ -358,6 +363,19 @@ export default function App() {
       .some((value) => String(value ?? '').toLowerCase().includes(needle)));
   }, [filter, tasks]);
 
+  const enteredTodayIds = useMemo(() => new Set(
+    (board?.items ?? [])
+      .filter((task) => task.workDate === board?.today)
+      .map((task) => task.id),
+  ), [board]);
+
+  const detailEnteredToday = Boolean(
+    detail && board?.today && (
+      enteredTodayIds.has(detail.id)
+      || detail.workLogs.some((log) => log.workDate === board.today)
+    ),
+  );
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -405,7 +423,7 @@ export default function App() {
           focusTaskId={focusTaskId}
           actionBusy={actionBusy}
           onToggleDate={(date) => void toggleDate(date)}
-          onSelectTask={(id) => void selectTask(id)}
+          onSelectTask={(id, status) => void selectTaskFromB(id, status)}
           onOpenWorkday={() => void openWorkday()}
           onRemoveWorkLog={(workLogId, taskId) => void removeWorkLog(workLogId, taskId)}
         />
@@ -433,6 +451,7 @@ export default function App() {
           loading={loadingTasks}
           actionBusy={actionBusy}
           hasWorkday={Boolean(board?.hasWorkday)}
+          enteredTodayIds={enteredTodayIds}
           onStatusChange={(status) => void changeStatus(status)}
           onSortChange={setSort}
           onFilterChange={setFilter}
@@ -459,6 +478,7 @@ export default function App() {
             loading={loadingDetail}
             actionBusy={actionBusy}
             hasWorkday={Boolean(board?.hasWorkday)}
+            enteredToday={detailEnteredToday}
             linkableMessages={board?.queue ?? []}
             onUpdateTask={updateTask}
             onUpdateMessage={updateTaskMessage}

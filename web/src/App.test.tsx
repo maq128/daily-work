@@ -297,6 +297,13 @@ function installFetch(state: MockState) {
 
 let state: MockState;
 
+async function findDetailTitle(expected?: string) {
+  const detail = await screen.findByLabelText('任务详情');
+  const input = await within(detail).findByLabelText('任务标题');
+  if (expected !== undefined) await waitFor(() => expect(input).toHaveValue(expected));
+  return input;
+}
+
 beforeEach(() => {
   state = makeState();
   installFetch(state);
@@ -312,9 +319,55 @@ describe('M2 三面板交互', () => {
 
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-    expect(await screen.findByRole('heading', { name: '任务一' })).toBeInTheDocument();
+    expect(await findDetailTitle('任务一')).toHaveValue('任务一');
     expect(within(screen.getByLabelText('任务详情')).getByText('请跟进示例任务')).toBeInTheDocument();
     expect(screen.getByText('主引用')).toBeInTheDocument();
+  });
+
+  it('A 区选择任务时不切换 B 区抽屉，只在当前抽屉高亮', async () => {
+    state.board.hasWorkday = true;
+    const todayTask = taskSummary({ workLogId: 'wl-today', workDate: TODAY });
+    const oldTask = taskSummary({ workLogId: 'wl-old', workDate: '2026-12-21' });
+    state.board.items = [todayTask];
+    state.workdays = [
+      { workDate: '2026-12-21', openAt: '2026-12-21T01:00:00.000Z', closeAt: null, items: [oldTask] },
+      { workDate: TODAY, openAt: '2026-12-22T01:00:00.000Z', closeAt: null, items: [todayTask] },
+    ];
+    const user = userEvent.setup();
+    render(<App />);
+    const taskPanel = screen.getByLabelText('任务列表');
+    await within(taskPanel).findByRole('button', { name: /任务一/ });
+    const workdayPanel = screen.getByLabelText('每日任务情况');
+    const oldHeader = within(workdayPanel).getByRole('button', { name: /2026-12-21/ });
+    const todayHeader = within(workdayPanel).getByRole('button', { name: /2026-12-22/ });
+    expect(oldHeader).toHaveAttribute('aria-expanded', 'false');
+    expect(todayHeader).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
+    await findDetailTitle('任务一');
+    expect(oldHeader).toHaveAttribute('aria-expanded', 'false');
+    expect(todayHeader).toHaveAttribute('aria-expanded', 'true');
+    expect(document.querySelector('.day-drawer.expanded .day-task.focused')).not.toBeNull();
+    expect(document.querySelectorAll('.day-drawer:not(.expanded) .day-task.focused')).toHaveLength(0);
+  });
+
+  it('B 区选择任务时 A 区自动切换状态页签并高亮', async () => {
+    const doneTask = taskSummary({ status: 'done', workLogId: 'wl-old', workDate: '2026-12-21' });
+    state.board.counts = { todo: 0, doing: 0, done: 1, hold: 0 };
+    state.tasks = { todo: [], doing: [], done: [doneTask], hold: [] };
+    state.detail = taskDetail({ ...doneTask });
+    state.workdays = [{
+      workDate: '2026-12-21', openAt: '2026-12-21T01:00:00.000Z', closeAt: null, items: [doneTask],
+    }];
+    const user = userEvent.setup();
+    render(<App />);
+    const workdayPanel = screen.getByLabelText('每日任务情况');
+    const taskRow = await within(workdayPanel).findByRole('button', { name: /任务一/ });
+    await user.click(taskRow);
+    const taskPanel = screen.getByLabelText('任务列表');
+    await waitFor(() => expect(within(taskPanel).getByRole('tab', { name: /已处理/ })).toHaveAttribute('aria-selected', 'true'));
+    await waitFor(() => expect(document.querySelector('.task-panel .task-card.focused')).not.toBeNull());
+    expect(await findDetailTitle('任务一')).toHaveValue('任务一');
   });
 
   it('开工后可将任务排入今天并从工作日移出', async () => {
@@ -330,6 +383,8 @@ describe('M2 三面板交互', () => {
     expect(enterButton).toBeEnabled();
     await user.click(enterButton);
     await waitFor(() => expect(state.calls.some((call) => call.url.endsWith('/enter') && call.method === 'POST')).toBe(true));
+    const detail = screen.getByLabelText('任务详情');
+    expect(await within(detail).findByRole('button', { name: '已排入今天' })).toBeDisabled();
     const removeButton = await within(workdayPanel).findByRole('button', { name: '移出' });
     await user.click(removeButton);
     await waitFor(() => expect(state.calls.some((call) => call.method === 'DELETE')).toBe(true));
@@ -338,26 +393,41 @@ describe('M2 三面板交互', () => {
     expect(writes.every((call) => call.headers.get('x-dwq-request') === '1')).toBe(true);
   });
 
-  it('编辑任务标题、状态和备注并通过 PATCH 保存', async () => {
+  it('标题、状态和备注均就地编辑并自动保存', async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-    await screen.findByRole('heading', { name: '任务一' });
-    await user.click(screen.getByRole('button', { name: '编辑' }));
+    await findDetailTitle('任务一');
+    const detail = screen.getByLabelText('任务详情');
+    expect(within(detail).queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
+    expect(within(detail).queryByRole('form', { name: '编辑任务' })).not.toBeInTheDocument();
 
-    const form = screen.getByRole('form', { name: '编辑任务' });
-    const title = within(form).getByLabelText('标题');
+    const title = within(detail).getByLabelText('任务标题');
+    const status = within(detail).getByLabelText('任务状态');
+    const note = within(detail).getByLabelText('任务备注');
     await user.clear(title);
     await user.type(title, '任务一改名');
-    await user.selectOptions(within(form).getByLabelText('状态'), 'done');
-    await user.type(within(form).getByLabelText('备注'), '补充备注');
-    await user.click(within(form).getByRole('button', { name: '保存' }));
+    await user.click(status);
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'PATCH' && call.body && (call.body as { title?: string }).title === '任务一改名'
+    ))).toBe(true));
 
-    expect(await screen.findByRole('heading', { name: '任务一改名' })).toBeInTheDocument();
-    const patch = state.calls.find((call) => call.method === 'PATCH');
-    expect(patch?.body).toEqual({ title: '任务一改名', note: '补充备注', status: 'done' });
+    await user.selectOptions(status, 'done');
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'PATCH' && call.body && (call.body as { status?: string }).status === 'done'
+    ))).toBe(true));
+
+    await user.clear(note);
+    await user.type(note, '补充备注');
+    await user.tab();
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'PATCH' && call.body && (call.body as { note?: string }).note === '补充备注'
+    ))).toBe(true));
+    expect(title).toHaveValue('任务一改名');
+    expect(status).toHaveValue('done');
+    expect(note).toHaveValue('补充备注');
   });
 
   it('把待归类收藏转为任务并保留收藏', async () => {
@@ -372,7 +442,7 @@ describe('M2 三面板交互', () => {
     await user.click(within(taskPanel).getByLabelText('保留钉钉收藏'));
     await user.click(within(taskPanel).getByRole('button', { name: '确认创建' }));
 
-    expect(await screen.findByRole('heading', { name: '新任务' })).toBeInTheDocument();
+    await findDetailTitle('新任务');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
     expect(create?.body).toMatchObject({
       openMessageId: 'msg-q==',
@@ -416,7 +486,7 @@ describe('M2 三面板交互', () => {
       await screen.findByText('任务一');
       const taskPanel = screen.getByLabelText('任务列表');
       await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-      await screen.findByRole('heading', { name: '任务一' });
+      await findDetailTitle('任务一');
       const handoffButtons = screen.getAllByRole('button', { name: '复制定位词并打开原群' });
       expect(handoffButtons).toHaveLength(1);
       await user.click(handoffButtons[0]);
@@ -452,7 +522,7 @@ describe('M2 三面板交互', () => {
       await screen.findByText('任务一');
       const taskPanel = screen.getByLabelText('任务列表');
       await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-      await screen.findByRole('heading', { name: '任务一' });
+      await findDetailTitle('任务一');
       await user.click(screen.getByRole('button', { name: '复制定位词并打开原群' }));
       expect(await screen.findByLabelText('手动复制定位词')).toHaveValue('示例任务');
       expect(fakePopup.close).toHaveBeenCalled();
@@ -474,7 +544,7 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-    await screen.findByRole('heading', { name: '任务一' });
+    await findDetailTitle('任务一');
     await user.click(screen.getByRole('button', { name: '预览图片 1' }));
     const dialog = await screen.findByRole('dialog', { name: '图片预览' });
     expect(within(dialog).getByRole('img', { name: '消息附件 1' })).toHaveAttribute('src', '/api/media/abc.png');
@@ -495,9 +565,9 @@ describe('M2 三面板交互', () => {
     await user.type(within(form).getByLabelText('任务标题'), '整理纯文本任务');
     await user.type(within(form).getByLabelText('备注'), '无消息引用');
     await user.click(within(form).getByRole('button', { name: '创建任务' }));
-    expect(await screen.findByRole('heading', { name: '整理纯文本任务' })).toBeInTheDocument();
+    await findDetailTitle('整理纯文本任务');
     expect(screen.getByText('手动任务')).toBeInTheDocument();
-    expect(screen.getByText('无消息引用')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('任务详情')).getByLabelText('任务备注')).toHaveValue('无消息引用');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
     expect(create?.body).toEqual({ title: '整理纯文本任务', note: '无消息引用', enterToday: false });
   });
@@ -541,7 +611,7 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-    await screen.findByRole('heading', { name: '任务一' });
+    await findDetailTitle('任务一');
     const detail = screen.getByLabelText('任务详情');
 
     expect(within(detail).queryByRole('button', { name: '修改定位词' })).not.toBeInTheDocument();
@@ -557,7 +627,7 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
-    await screen.findByRole('heading', { name: '任务一' });
+    await findDetailTitle('任务一');
     const detail = screen.getByLabelText('任务详情');
     await user.selectOptions(within(detail).getByLabelText('选择要关联的收藏消息'), 'msg-q==');
     await user.click(within(detail).getByRole('button', { name: '关联到任务' }));

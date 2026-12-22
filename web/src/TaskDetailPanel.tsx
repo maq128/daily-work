@@ -10,6 +10,7 @@ interface Props {
   loading: boolean;
   actionBusy: string | null;
   hasWorkday: boolean;
+  enteredToday: boolean;
   linkableMessages: QueueItem[];
   onUpdateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => Promise<boolean>;
   onUpdateMessage: (
@@ -111,16 +112,16 @@ export function TaskDetailPanel({
   loading,
   actionBusy,
   hasWorkday,
+  enteredToday,
   linkableMessages,
   onUpdateTask,
   onUpdateMessage,
   onAttachMessage,
   onEnterToday,
 }: Props) {
-  const [editing, setEditing] = useState(false);
-  const [title, setTitle] = useState('');
-  const [note, setNote] = useState('');
-  const [status, setStatus] = useState<TaskStatus>('todo');
+  const [titleDraft, setTitleDraft] = useState('');
+  const [noteDraft, setNoteDraft] = useState('');
+  const [statusDraft, setStatusDraft] = useState<TaskStatus>('todo');
   const [attachMessageId, setAttachMessageId] = useState('');
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const [handoffHint, setHandoffHint] = useState<string | null>(null);
@@ -133,16 +134,47 @@ export function TaskDetailPanel({
     setPreviewImage(null);
     setHandoffHint(null);
     setManualKeyword(null);
-    if (!task) {
-      setEditing(false);
+    setAttachMessageId('');
+    if (task) {
+      setTitleDraft(task.title);
+      setNoteDraft(task.note ?? '');
+    }
+  }, [task?.id]);
+
+  useEffect(() => {
+    if (task) setStatusDraft(task.status);
+  }, [task?.id, task?.status]);
+
+  const updateBusy = Boolean(task && actionBusy === `update:${task.id}`);
+
+  const saveTitle = async () => {
+    if (!task) return;
+    const next = titleDraft.trim();
+    if (!next) {
+      setTitleDraft(task.title);
       return;
     }
-    setTitle(task.title);
-    setNote(task.note ?? '');
-    setStatus(task.status);
-    setEditing(false);
-    setAttachMessageId('');
-  }, [task?.id, task?.updatedAt]);
+    if (next === task.title) return;
+    await onUpdateTask(task.id, { title: next });
+  };
+
+  const saveNote = async () => {
+    if (!task) return;
+    const next = noteDraft.trim() ? noteDraft : null;
+    if ((task.note ?? null) === next) return;
+    await onUpdateTask(task.id, { note: next });
+  };
+
+  const changeStatus = async (next: TaskStatus) => {
+    if (!task) return;
+    if (next === task.status) {
+      setStatusDraft(task.status);
+      return;
+    }
+    setStatusDraft(next);
+    const ok = await onUpdateTask(task.id, { status: next });
+    if (!ok) setStatusDraft(task.status);
+  };
 
   const handleHandoff = async () => {
     if (!primaryMessage) return;
@@ -191,7 +223,20 @@ export function TaskDetailPanel({
       <header className="detail-header">
         <div className="detail-title-block">
           <p className="eyebrow">任务详情</p>
-          <h2>{task.title}</h2>
+          <input
+            className="inline-title-input"
+            aria-label="任务标题"
+            value={titleDraft}
+            onChange={(event) => setTitleDraft(event.target.value)}
+            onBlur={() => void saveTitle()}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+            placeholder="任务标题"
+          />
           <span className="detail-id">{task.id}</span>
         </div>
         <div className="detail-summary">
@@ -204,20 +249,27 @@ export function TaskDetailPanel({
               复制定位词并打开原群
             </button>
           )}
-          <span className={`status-pill status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
+          <select
+            className={`status-pill inline-status-select status-${statusDraft}`}
+            aria-label="任务状态"
+            value={statusDraft}
+            onChange={(event) => void changeStatus(event.target.value as TaskStatus)}
+          >
+            <option value="todo">待处理</option>
+            <option value="doing" disabled>处理中（由排入工作日产生）</option>
+            <option value="done">已处理</option>
+            <option value="hold">搁置</option>
+          </select>
           <span className="source-pill">{task.source === 'manual' ? '手动任务' : '收藏转入'}</span>
           {task.favoriteCleared && <span className="source-pill">收藏已清理</span>}
           <button
             type="button"
             className="mini-action primary"
-            disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
-            title={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
+            disabled={!hasWorkday || enteredToday || actionBusy === `enter:${task.id}`}
+            title={enteredToday ? '该任务已排入今天' : hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
             onClick={() => onEnterToday(task.id)}
           >
-            {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}
-          </button>
-          <button type="button" className="mini-action" onClick={() => setEditing((value) => !value)}>
-            {editing ? '收起编辑' : '编辑'}
+            {actionBusy === `enter:${task.id}` ? '排入中…' : enteredToday ? '已排入今天' : '排入今天'}
           </button>
         </div>
       </header>
@@ -236,51 +288,22 @@ export function TaskDetailPanel({
         </label>
       )}
 
-      {editing && (
-        <form
-          className="task-edit-form"
-          aria-label="编辑任务"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!title.trim()) return;
-            void onUpdateTask(task.id, {
-              title: title.trim(),
-              note: note.trim() ? note : null,
-              ...(status !== task.status ? { status } : {}),
-            }).then((ok) => { if (ok) setEditing(false); });
-          }}
-        >
-          <label className="edit-title-field">
-            <span>标题</span>
-            <input value={title} onChange={(event) => setTitle(event.target.value)} required />
-          </label>
-          <label>
-            <span>状态</span>
-            <select value={status} onChange={(event) => setStatus(event.target.value as TaskStatus)}>
-              <option value="todo">待处理</option>
-              <option value="doing" disabled>处理中（由排入工作日产生）</option>
-              <option value="done">已处理</option>
-              <option value="hold">搁置</option>
-            </select>
-          </label>
-          <label className="edit-note-field">
-            <span>备注</span>
-            <textarea value={note} rows={2} onChange={(event) => setNote(event.target.value)} placeholder="补充上下文或后续动作" />
-          </label>
-          <div className="edit-actions">
-            <button type="submit" className="mini-action primary" disabled={actionBusy === `update:${task.id}`}>
-              {actionBusy === `update:${task.id}` ? '保存中…' : '保存'}
-            </button>
-            <button type="button" className="mini-action" onClick={() => setEditing(false)}>取消</button>
-          </div>
-        </form>
-      )}
-
       <div className="detail-content">
         <div className="detail-main">
           <section className="detail-section">
-            <h3>备注</h3>
-            <p className={task.note ? 'note-text' : 'note-text empty'}>{task.note || '暂无备注。'}</p>
+            <div className="section-heading-row">
+              <h3>备注</h3>
+              <span className="inline-save-hint">{updateBusy ? '保存中…' : '修改后失焦自动保存'}</span>
+            </div>
+            <textarea
+              className="inline-note-input"
+              aria-label="任务备注"
+              value={noteDraft}
+              rows={Math.max(2, noteDraft.split('\n').length)}
+              onChange={(event) => setNoteDraft(event.target.value)}
+              onBlur={() => void saveNote()}
+              placeholder="填写备注…"
+            />
           </section>
 
           <section className="detail-section">

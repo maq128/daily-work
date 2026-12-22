@@ -16,6 +16,7 @@ interface Props {
   loading: boolean;
   actionBusy: string | null;
   hasWorkday: boolean;
+  enteredTodayIds: Set<string>;
   onStatusChange: (status: TaskStatus) => void;
   onSortChange: (sort: 'updated' | 'created') => void;
   onFilterChange: (value: string) => void;
@@ -44,6 +45,7 @@ export function TaskPanel({
   loading,
   actionBusy,
   hasWorkday,
+  enteredTodayIds,
   onStatusChange,
   onSortChange,
   onFilterChange,
@@ -223,11 +225,11 @@ export function TaskPanel({
               <button
                 type="button"
                 className="mini-action primary"
-                disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
-                title={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
+                disabled={!hasWorkday || enteredTodayIds.has(task.id) || actionBusy === `enter:${task.id}`}
+                title={enteredTodayIds.has(task.id) ? '该任务已排入今天' : hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
                 onClick={() => onEnterToday(task.id)}
               >
-                {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}
+                {actionBusy === `enter:${task.id}` ? '排入中…' : enteredTodayIds.has(task.id) ? '已排入今天' : '排入今天'}
               </button>
             </div>
           </article>

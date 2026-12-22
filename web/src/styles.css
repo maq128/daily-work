@@ -725,10 +725,7 @@ button {
   font-size: 9px;
 }
 
-.convert-form input:not([type="checkbox"]),
-.task-edit-form input,
-.task-edit-form select,
-.task-edit-form textarea {
+.convert-form input:not([type="checkbox"]) {
   width: 100%;
   border: 1px solid #d5dce2;
   border-radius: 6px;
@@ -739,10 +736,7 @@ button {
   outline: none;
 }
 
-.convert-form input:not([type="checkbox"]):focus,
-.task-edit-form input:focus,
-.task-edit-form select:focus,
-.task-edit-form textarea:focus {
+.convert-form input:not([type="checkbox"]):focus {
   border-color: #86aaa5;
   box-shadow: 0 0 0 2px rgba(31, 111, 104, 0.1);
 }
@@ -1047,9 +1041,37 @@ button {
   border-bottom: 1px solid #e2e6ea;
 }
 
-.detail-title-block h2 {
+.detail-title-block {
+  flex: 1;
+  min-width: 0;
+}
+
+.inline-title-input {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 0 3px -7px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
   font-size: 19px;
-  margin-bottom: 3px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  outline: none;
+  transition: 120ms ease;
+}
+
+.inline-title-input:hover {
+  border-color: #d7dee5;
+  background: #fff;
+}
+
+.inline-title-input:focus {
+  border-color: #86aaa5;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(31, 111, 104, 0.1);
 }
 
 .detail-id {
@@ -1071,43 +1093,6 @@ button {
   padding: 4px 8px;
 }
 
-.task-edit-form {
-  display: grid;
-  grid-template-columns: minmax(240px, 1fr) 180px auto;
-  gap: 9px 12px;
-  align-items: end;
-  margin-top: 12px;
-  padding: 11px 12px;
-  border: 1px solid #d6e1df;
-  border-radius: 9px;
-  background: #f5faf9;
-}
-
-.task-edit-form label {
-  display: grid;
-  gap: 4px;
-  color: #61707d;
-  font-size: 9px;
-  font-weight: 600;
-}
-
-.task-edit-form .edit-note-field {
-  grid-column: 1 / 3;
-}
-
-.task-edit-form textarea {
-  resize: vertical;
-  min-height: 44px;
-  font-family: inherit;
-}
-
-.edit-actions {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  padding-bottom: 1px;
-}
-
 .status-pill,
 .source-pill {
   padding: 4px 8px;
@@ -1124,6 +1109,17 @@ button {
 .status-pill.status-doing { color: #14665c; background: #dff1ee; }
 .status-pill.status-done { color: #34568a; background: #e4ebf6; }
 .status-pill.status-hold { color: #835725; background: #f6ead8; }
+
+.inline-status-select {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.inline-status-select:focus {
+  box-shadow: 0 0 0 3px rgba(31, 111, 104, 0.12);
+}
 
 .source-pill {
   color: #65717e;
@@ -1197,6 +1193,42 @@ button {
   font-style: italic;
   background: transparent;
   padding: 2px 0;
+}
+
+.inline-save-hint {
+  color: #8b959f !important;
+  font-size: 9px;
+}
+
+.inline-note-input {
+  width: 100%;
+  min-height: 54px;
+  resize: vertical;
+  border: 1px solid #dfe5ea;
+  border-radius: 7px;
+  background: #f5f7f9;
+  color: #3f4c59;
+  padding: 8px 10px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+  outline: none;
+  transition: 120ms ease;
+}
+
+.inline-note-input:hover {
+  border-color: #cbd7de;
+  background: #fff;
+}
+
+.inline-note-input:focus {
+  border-color: #86aaa5;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(31, 111, 104, 0.1);
+}
+
+.inline-note-input::placeholder {
+  color: #8d97a1;
 }
 
 .message-list {
@@ -1618,18 +1650,6 @@ button {
 
   .queue-summary {
     display: none;
-  }
-
-  .task-edit-form {
-    grid-template-columns: 1fr;
-  }
-
-  .task-edit-form .edit-note-field {
-    grid-column: auto;
-  }
-
-  .edit-actions {
-    grid-column: auto;
   }
 
   .detail-content {

@@ -8,7 +8,7 @@ interface Props {
   focusTaskId: string | null;
   actionBusy: string | null;
   onToggleDate: (date: string) => void;
-  onSelectTask: (id: string) => void;
+  onSelectTask: (id: string, status: TaskSummary['status']) => void;
   onOpenWorkday: () => void;
   onRemoveWorkLog: (workLogId: string, taskId: string) => void;
 }
@@ -25,7 +25,7 @@ function TaskRow({
   focused: boolean;
   workLogId?: string | null;
   actionBusy?: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string, status: TaskSummary['status']) => void;
   onRemoveWorkLog?: (workLogId: string, taskId: string) => void;
 }) {
   return (
@@ -34,7 +34,7 @@ function TaskRow({
         type="button"
         className="day-task-main"
         aria-pressed={focused}
-        onClick={() => onSelect(task.id)}
+        onClick={() => onSelect(task.id, task.status)}
       >
         <span className={`status-dot status-${task.status}`} aria-hidden="true" />
         <span className="day-task-title">{task.title}</span>
@@ -116,7 +116,6 @@ export function WorkdayPanel({
         )}
         {workdays.map((day) => {
           const expanded = expandedDate === day.workDate;
-          const hasFocus = Boolean(focusTaskId && day.items.some((task) => task.id === focusTaskId));
           return (
             <section key={day.workDate} className={`day-drawer ${expanded ? 'expanded' : ''}`}>
               <button
@@ -128,7 +127,6 @@ export function WorkdayPanel({
                 <span className="day-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                 <span className="day-date">{day.workDate}</span>
                 <span className="day-label">{formatDateLabel(day.workDate)}</span>
-                {hasFocus && <span className="focus-badge">焦点</span>}
                 <span className="day-count">{day.items.length}</span>
               </button>
               {expanded && (

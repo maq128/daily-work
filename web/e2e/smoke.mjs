@@ -150,20 +150,32 @@ try {
   await page.getByRole('button', { name: '转为任务' }).click();
   await page.getByLabel('任务标题').fill('E2E 任务');
   await page.getByRole('button', { name: '确认创建' }).click();
-  await page.getByRole('heading', { name: 'E2E 任务' }).waitFor();
-
   const detail = page.getByLabel('任务详情');
+  const titleInput = detail.getByLabel('任务标题');
+  await titleInput.waitFor();
+  assert.equal(await titleInput.inputValue(), 'E2E 任务');
   await detail.getByRole('button', { name: '排入今天' }).click();
-  await detail.getByText('处理中', { exact: true }).waitFor();
+  const enteredToday = detail.getByRole('button', { name: '已排入今天' });
+  await enteredToday.waitFor();
+  assert.equal(await enteredToday.isDisabled(), true);
+  assert.equal(await detail.getByLabel('任务状态').inputValue(), 'doing');
   await page.getByLabel('每日任务情况').getByText('E2E 任务').waitFor();
 
-  await detail.getByRole('button', { name: '编辑' }).click();
-  const editForm = detail.getByRole('form', { name: '编辑任务' });
-  await editForm.getByLabel('标题').fill('E2E 任务已更新');
-  await editForm.getByLabel('备注').fill('浏览器端到端验证');
-  await editForm.getByRole('button', { name: '保存' }).click();
-  await page.getByRole('heading', { name: 'E2E 任务已更新' }).waitFor();
-  await detail.getByText('浏览器端到端验证').waitFor();
+  await titleInput.fill('E2E 任务已更新');
+  const titleSaved = page.waitForResponse((response) => (
+    response.request().method() === 'PATCH' && response.url().includes('/api/tasks/')
+  ));
+  await titleInput.press('Tab');
+  await titleSaved;
+  const noteInput = detail.getByLabel('任务备注');
+  await noteInput.fill('浏览器端到端验证');
+  const noteSaved = page.waitForResponse((response) => (
+    response.request().method() === 'PATCH' && response.url().includes('/api/tasks/')
+  ));
+  await noteInput.press('Tab');
+  await noteSaved;
+  assert.equal(await titleInput.inputValue(), 'E2E 任务已更新');
+  assert.equal(await noteInput.inputValue(), '浏览器端到端验证');
   for (const width of [1200, 900, 760, 700]) {
     await page.setViewportSize({ width, height: 900 });
     await assertNoHorizontalOverflow(page, `详情布局 ${width}px`);
@@ -203,7 +215,7 @@ try {
   }
   await page.waitForTimeout(500);
   assert.equal(new URL(page.url()).origin, base, '原应用页面必须保持不动');
-  await page.getByRole('heading', { name: 'E2E 任务已更新' }).waitFor();
+  assert.equal(await detail.getByLabel('任务标题').inputValue(), 'E2E 任务已更新');
   assert.ok(popup.url() === 'about:blank' || popup.url().includes('dingtalk.com'), popup.url());
   await popup.waitForEvent('close', { timeout: 12000 });
   assert.equal(popup.isClosed(), true, '交接窗口应在宽限期后自动关闭');
