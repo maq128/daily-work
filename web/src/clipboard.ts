@@ -28,12 +28,32 @@ export async function copyText(text: string): Promise<boolean> {
 
 const HANDOFF_WINDOW_NAME = 'dwq-dingtalk-handoff';
 const HANDOFF_FEATURES = 'popup=yes,width=520,height=720';
+export const HANDOFF_CLOSE_MS = 6000;
+let handoffCloseTimer: number | null = null;
+
+export function cancelHandoffClose(): void {
+  if (handoffCloseTimer !== null) {
+    window.clearTimeout(handoffCloseTimer);
+    handoffCloseTimer = null;
+  }
+}
+
+function scheduleHandoffClose(target: Window): void {
+  cancelHandoffClose();
+  handoffCloseTimer = window.setTimeout(() => {
+    handoffCloseTimer = null;
+    try {
+      if (!target.closed) target.close();
+    } catch {
+      // 用户已关闭窗口或浏览器拒绝关闭时忽略
+    }
+  }, HANDOFF_CLOSE_MS);
+}
 
 export function prepareExternalWindow(): Window | null {
   try {
     const target = window.open('about:blank', HANDOFF_WINDOW_NAME, HANDOFF_FEATURES);
     if (!target) return null;
-    try { target.opener = null; } catch { /* 某些浏览器禁止写入 opener */ }
     try {
       target.document.title = '正在打开钉钉…';
       target.document.body.innerHTML = '<p style="font:14px sans-serif;padding:24px;color:#334155">正在打开钉钉客户端，请稍候…</p>';
@@ -49,11 +69,12 @@ export function navigateExternalWindow(openMessageId: string, target: Window | n
   try {
     if (target && !target.closed) {
       target.location.href = url;
+      scheduleHandoffClose(target);
       return true;
     }
     const opened = window.open(url, HANDOFF_WINDOW_NAME, HANDOFF_FEATURES);
     if (!opened) return false;
-    try { opened.opener = null; } catch { /* 某些浏览器禁止写入 opener */ }
+    scheduleHandoffClose(opened);
     return true;
   } catch {
     return false;

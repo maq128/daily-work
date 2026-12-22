@@ -82,7 +82,7 @@ function MessageCard({
     if (openAfter && message.primary) {
       const opened = navigateExternalWindow(message.openMessageId, handoffWindow);
       setHint(opened
-        ? '定位词已复制，已在新窗口打开原群入口，原应用页面保持不变。'
+        ? '定位词已复制，已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
         : '定位词已复制，但浏览器阻止了新窗口。请允许弹出窗口后点击“打开原群”重试。');
       return;
     }
@@ -97,7 +97,7 @@ function MessageCard({
       return;
     }
     setHint(keyword
-      ? '已在新窗口打开原群入口，原应用页面保持不变。'
+      ? '已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
       : '该消息没有定位词，进群后可按发送人 + 日期查找。');
   };
 

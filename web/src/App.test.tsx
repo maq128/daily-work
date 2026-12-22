@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { cancelHandoffClose } from './clipboard';
 import type { BoardResponse, TaskDetail, TaskSummary, WorkdayGroup } from './types';
 
 const TODAY = '2026-12-22';
@@ -427,10 +428,10 @@ describe('M2 三面板交互', () => {
       await user.click(screen.getByRole('button', { name: '复制并打开原群' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
       expect(openSpy).toHaveBeenCalledWith('about:blank', 'dwq-dingtalk-handoff', expect.stringContaining('popup=yes'));
-      expect(fakePopup.opener).toBeNull();
       expect(fakePopup.location.href).toBe('/go/msg-1%3D%3D');
       expect(await screen.findByRole('status')).toHaveTextContent('原应用页面保持不变');
     } finally {
+      cancelHandoffClose();
       openSpy.mockRestore();
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
       else Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });

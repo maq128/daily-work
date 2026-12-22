@@ -147,7 +147,8 @@ try {
   assert.equal(new URL(page.url()).origin, base, '原应用页面必须保持不动');
   await page.getByRole('heading', { name: 'E2E 任务已更新' }).waitFor();
   assert.ok(popup.url() === 'about:blank' || popup.url().includes('dingtalk.com'), popup.url());
-  await popup.close();
+  await popup.waitForEvent('close', { timeout: 12000 });
+  assert.equal(popup.isClosed(), true, '交接窗口应在宽限期后自动关闭');
 
   const separator = page.getByRole('separator', { name: /调整工作日/ });
   const box = await separator.boundingBox();
@@ -164,7 +165,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 复制定位词 → 新窗口交接且原页面保留 → 分隔条拖拽与复位');
+  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 复制定位词 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;
