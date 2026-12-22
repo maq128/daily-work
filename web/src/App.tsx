@@ -346,16 +346,6 @@ export default function App() {
     }
   };
 
-  const focusStatus = useMemo<TaskStatus | null>(() => {
-    if (!focusTaskId) return null;
-    if (detail?.id === focusTaskId) return detail.status;
-    return tasks.find((task) => task.id === focusTaskId)?.status
-      ?? board?.items.find((task) => task.id === focusTaskId)?.status
-      ?? board?.carried.find((task) => task.id === focusTaskId)?.status
-      ?? workdays.flatMap((day) => day.items).find((task) => task.id === focusTaskId)?.status
-      ?? null;
-  }, [board, detail, focusTaskId, tasks, workdays]);
-
   const visibleTasks = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     if (!needle) return tasks;
@@ -442,7 +432,6 @@ export default function App() {
           activeStatus={activeStatus}
           counts={board?.counts ?? {}}
           tasks={visibleTasks}
-          focusStatus={focusStatus}
           focusTaskId={focusTaskId}
           sort={sort}
           filter={filter}

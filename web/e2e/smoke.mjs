@@ -154,6 +154,17 @@ try {
   const titleInput = detail.getByLabel('任务标题');
   await titleInput.waitFor();
   assert.equal(await titleInput.inputValue(), 'E2E 任务');
+  assert.equal(await page.locator('.task-panel .focus-badge').count(), 0);
+  assert.equal(await detail.locator('.message-keyword').count(), 0);
+  const taskCard = page.locator('.task-panel .task-card').first();
+  await taskCard.hover();
+  const hoverStyle = await taskCard.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { transform: style.transform, borderTopWidth: style.borderTopWidth, borderTopColor: style.borderTopColor };
+  });
+  assert.equal(hoverStyle.transform, 'none');
+  assert.equal(hoverStyle.borderTopWidth, '1px');
+  assert.notEqual(hoverStyle.borderTopColor, 'rgba(0, 0, 0, 0)');
   await detail.getByRole('button', { name: '排入今天' }).click();
   const enteredToday = detail.getByRole('button', { name: '已排入今天' });
   await enteredToday.waitFor();

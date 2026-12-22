@@ -322,6 +322,8 @@ describe('M2 三面板交互', () => {
     expect(await findDetailTitle('任务一')).toHaveValue('任务一');
     expect(within(screen.getByLabelText('任务详情')).getByText('请跟进示例任务')).toBeInTheDocument();
     expect(screen.getByText('主引用')).toBeInTheDocument();
+    expect(within(taskPanel).queryByText('焦点')).not.toBeInTheDocument();
+    expect(document.querySelector('.message-keyword')).toBeNull();
   });
 
   it('A 区选择任务时不切换 B 区抽屉，只在当前抽屉高亮', async () => {

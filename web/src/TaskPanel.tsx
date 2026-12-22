@@ -7,7 +7,6 @@ interface Props {
   activeStatus: TaskStatus;
   counts: Partial<Record<TaskStatus, number>>;
   tasks: TaskSummary[];
-  focusStatus: TaskStatus | null;
   focusTaskId: string | null;
   sort: 'updated' | 'created';
   filter: string;
@@ -36,7 +35,6 @@ export function TaskPanel({
   activeStatus,
   counts,
   tasks,
-  focusStatus,
   focusTaskId,
   sort,
   filter,
@@ -124,7 +122,6 @@ export function TaskPanel({
           >
             <span>{STATUS_LABEL[status]}</span>
             <span className="tab-meta">
-              {focusStatus === status && <span className="focus-badge">焦点</span>}
               <span className="tab-count">{counts[status] ?? 0}</span>
             </span>
           </button>
@@ -210,7 +207,6 @@ export function TaskPanel({
               <div className="task-card-top">
                 <span className={`status-dot status-${task.status}`} aria-hidden="true" />
                 <strong>{task.title}</strong>
-                {focusTaskId === task.id && <span className="focus-badge">焦点</span>}
               </div>
               {task.status === 'doing' && task.openSession && (
                 <span className="task-running">进行中 · 开始于 {formatDateTime(task.openSession.startAt)}</span>

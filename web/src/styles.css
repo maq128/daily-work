@@ -514,15 +514,22 @@ button {
 }
 
 .task-card:hover {
-  border-color: #b9cbc8;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(34, 55, 66, 0.07);
+  border-color: #9fbdb8;
+  background: #fbfefd;
+  transform: none;
+  box-shadow: 0 3px 10px rgba(34, 55, 66, 0.08), inset 0 0 0 1px rgba(159, 189, 184, 0.18);
 }
 
 .task-card.focused {
   border-color: #dba95f;
   background: #fffdf8;
   box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.08);
+}
+
+.task-card.focused:hover {
+  border-color: #d59f4f;
+  background: #fffdf8;
+  box-shadow: 0 3px 10px rgba(120, 78, 20, 0.1), inset 0 0 0 1px rgba(213, 159, 79, 0.2);
 }
 
 .task-card-main {
@@ -692,8 +699,7 @@ button {
   font-size: 11px;
 }
 
-.queue-item code,
-.message-keyword code {
+.queue-item code {
   display: inline-block;
   padding: 2px 5px;
   border-radius: 4px;
@@ -1355,15 +1361,6 @@ button {
 .media-missing {
   color: #8a6a4a;
   background: #f7efe6;
-}
-
-.message-keyword {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  color: #7e8994;
-  font-size: 9px;
 }
 
 .message-actions {

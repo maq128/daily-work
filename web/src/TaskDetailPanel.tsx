@@ -85,12 +85,6 @@ function MessageCard({
       </div>
       <p className="message-text">{message.text || '该消息没有文本快照。'}</p>
       <MediaView message={message} onPreview={onPreview} />
-      {message.keyword && (
-        <div className="message-keyword">
-          <span>定位词</span>
-          <code>{message.keyword}</code>
-        </div>
-      )}
       {!message.primary && (
         <div className="message-actions">
           <button
