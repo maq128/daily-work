@@ -1,7 +1,6 @@
 'use strict';
 // 数据库驱动适配层
-// 默认使用 Node 内置 node:sqlite（零原生编译，Windows 不需要 Visual Studio）
-// 找不到时回退 better-sqlite3（保持与开发环境一致）
+// 默认使用 better-sqlite3；若原生模块不可用，回退 Node 内置 node:sqlite。
 // 对外暴露与 better-sqlite3 兼容的子集：prepare/exec/pragma/transaction/close + .driver
 // 依据需求设计文档 §9.4（SQLite 落地映射）与 §12.4.3
 const path = require('path');
@@ -92,15 +91,18 @@ function wrapBetter(Module, file) {
 }
 
 function open(file, preferred = 'auto') {
-  const nodeMod = preferred === 'better-sqlite3' ? null : tryNodeSqlite();
-  if (nodeMod) {
-    try { return wrapNodeSqlite(nodeMod, file); } catch (e) {
-      if (preferred === 'node') throw e;
+  if (preferred !== 'node') {
+    const Better = tryBetterSqlite();
+    if (Better) {
+      try { return wrapBetter(Better, file); } catch (e) {
+        if (preferred === 'better-sqlite3') throw e;
+      }
     }
   }
-  const Better = tryBetterSqlite();
-  if (Better) return wrapBetter(Better, file);
-  if (nodeMod) return wrapNodeSqlite(nodeMod, file);
+  if (preferred !== 'better-sqlite3') {
+    const nodeMod = tryNodeSqlite();
+    if (nodeMod) return wrapNodeSqlite(nodeMod, file);
+  }
   throw Object.assign(new Error('无可用 SQLite 驱动：需要 Node ≥ 22.5（内置 node:sqlite）或 better-sqlite3'), { code: 'NO_SQLITE_DRIVER' });
 }
 

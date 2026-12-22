@@ -21,19 +21,19 @@ function loadDotEnv(file) {
 
 loadDotEnv(path.join(__dirname, '..', '.env'));
 
-const HOST = process.env.HOST || '127.0.0.1';
-const AUTH_MODE = process.env.AUTH_MODE || 'local';
-
-// §11.5：非 loopback 监听必须同时具备会话鉴权，否则拒绝启动
+const HOST = (process.env.HOST || '127.0.0.1').trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');
 const LOOPBACK = HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1';
-if (!LOOPBACK && AUTH_MODE !== 'session') {
-  throw new Error('SECURITY_REFUSAL: HOST 非 loopback 时必须设置 AUTH_MODE=session（§11.5）');
+
+// 当前版本没有真正的登录会话与 HTTPS，只允许回环监听，避免一个环境变量误开公网暴露。
+if (!LOOPBACK) {
+  throw new Error('SECURITY_REFUSAL: 当前版本仅允许监听回环地址 127.0.0.1 / localhost / ::1');
 }
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA_DIR = path.resolve(ROOT, process.env.DATA_DIR || 'data');
 const MEDIA_DIR = path.resolve(DATA_DIR, process.env.MEDIA_DIR || 'media');
 const MIGRATIONS_DIR = path.resolve(ROOT, 'migrations');
+const timeoutSec = Number(process.env.DWQ_TIMEOUT || 45);
 
 const cfg = {
   host: HOST,
@@ -45,10 +45,9 @@ const cfg = {
   migrationsDir: MIGRATIONS_DIR,
   userTz: process.env.USER_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
   profile: process.env.DWQ_PROFILE || '',           // corpId:userId，不硬编码（§12.4.1）
-  ingestKey: process.env.DWQ_INGEST_KEY || '',
-  authMode: AUTH_MODE,
-  collector: process.env.DWQ_COLLECTOR || 'dws-cli', // dws-cli | push
+  collector: 'dws-cli',
   dwsBin: process.env.DWQ_DWS_BIN || 'dws',
+  dwsTimeoutMs: Number.isFinite(timeoutSec) && timeoutSec > 0 ? timeoutSec * 1000 : 45000,
 };
 
 // §12.4.4-3：偏移量只由 Intl 派生，绝不用 getTimezoneOffset()（它随**进程**时区变化，迁到 TZ=UTC 的机器就错一天）

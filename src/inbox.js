@@ -18,9 +18,12 @@ function upsertChatMessage(m, at) {
         msg_time, msg_type, snapshot_text, snapshot_media, jump_keyword, degraded, source_valid, fetched_at)
      VALUES (@id, @mid, @cid, @title, @sender, @senderId, @msgTime, @msgType, @text, @media, @kw, @deg, 1, @ts)
      ON CONFLICT (open_message_id) DO UPDATE SET
-        group_title = excluded.group_title, sender_name = excluded.sender_name,
-        sender_id = excluded.sender_id, msg_time = excluded.msg_time, msg_type = excluded.msg_type,
-        snapshot_text = excluded.snapshot_text,
+        group_title = COALESCE(excluded.group_title, chat_message.group_title),
+        sender_name = COALESCE(excluded.sender_name, chat_message.sender_name),
+        sender_id = COALESCE(excluded.sender_id, chat_message.sender_id),
+        msg_time = COALESCE(excluded.msg_time, chat_message.msg_time),
+        msg_type = COALESCE(excluded.msg_type, chat_message.msg_type),
+        snapshot_text = COALESCE(excluded.snapshot_text, chat_message.snapshot_text),
         snapshot_media = CASE WHEN excluded.snapshot_media IS NOT NULL AND excluded.snapshot_media != '[]'
                               THEN excluded.snapshot_media ELSE chat_message.snapshot_media END,
         jump_keyword = COALESCE(excluded.jump_keyword, chat_message.jump_keyword),
@@ -55,9 +58,9 @@ function corpusFor(cid, excludeMessageId, limit = 200) {
   ).all(cid, excludeMessageId, limit).map((r) => r.snapshot_text);
 }
 
-// 摄入一份 bundle（路径 1 的 exec 结果与路径 2 的推送走同一个函数）
+// 摄入一份由本机 collector 组装的 bundle
 // 返回契约按 §10.4：incomplete 为 true 时不得做 dropped 推断
-function ingestBundle({ favorites = [], messages = [], conversations = [], paging = {}, full = true, bundleId = null, at = new Date() } = {}) {
+function ingestBundle({ favorites = [], messages = [], conversations = [], invalidMessageIds = [], paging = {}, full = true, bundleId = null, at = new Date() } = {}) {
   const ts = iso(at);
   const byMsgId = new Map(messages.map((m) => [m.openMessageId, m]));
   const convTitle = new Map(conversations.map((c) => [c.openConversationId, c.title]));
@@ -80,7 +83,7 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], pagin
       const rich = byMsgId.get(f.openMessageId) || {};
       const text = rich.text || f.text || null;
       const cid = f.openConversationId;
-      const title = convTitle.get(cid) || rich.groupTitle || null;
+      const title = convTitle.get(cid) || rich.groupTitle || f.groupTitle || null;
       const kwInfo = text ? keyword.extract(text, { corpus: corpusFor(cid, f.openMessageId) }) : null;
       const mid = upsertChatMessage({
         openMessageId: f.openMessageId,
@@ -92,7 +95,7 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], pagin
         msgType: rich.msgType || f.msgtype || 'text',
         text,
         media: rich.media || f.media,
-        // 显式传入的 keyword（如推送式由 Runner 生成）优先，否则用带语料的打分结果
+        // 采集器显式传入的 keyword 优先，否则使用带语料的打分结果
         keyword: rich.keyword || (kwInfo && kwInfo.keyword) || null,
         degraded: kwInfo ? kwInfo.degraded || null : 'no-text',
       }, ts);
@@ -109,8 +112,14 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], pagin
       seen.push(f.openMessageId);
     }
 
+    // mget 明确返回不存在/已撤回时只标记来源失效，保留既有文本与媒体快照。
+    for (const openMessageId of invalidMessageIds) {
+      db().prepare('UPDATE chat_message SET source_valid = 0 WHERE open_message_id = ?').run(openMessageId);
+    }
+
     // §10.4.2 "消失"推断必须加闸
     let dropped = 0;
+    const enrichFailures = Array.isArray(paging.enrichFailures) ? paging.enrichFailures : [];
     const mayInfer = full === true && paging.complete === true && !paging.partial && !(paging.failures || []).length;
     if (mayInfer && seen.length >= 0) {
       const all = db().prepare(
@@ -127,23 +136,26 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], pagin
     }
     return {
       read: favorites.length, enriched: messages.length,
-      incomplete: !mayInfer,
+      incomplete: !mayInfer || enrichFailures.length > 0,
       dropped,
-      paging: { complete: Boolean(paging.complete), hasMore: Boolean(paging.hasMore), stopReason: paging.stopReason || null },
+      paging: {
+        complete: Boolean(paging.complete), hasMore: Boolean(paging.hasMore), stopReason: paging.stopReason || null,
+        failures: Array.isArray(paging.failures) ? paging.failures : [], enrichFailures,
+      },
     };
   });
   return { ...result, at: ts };
 }
 
-function queue({ limit = 50, includeDropped = false } = {}) {
+function queue({ limit = 50, offset = 0, includeDropped = false } = {}) {
   return tx(() => {
     const rows = db().prepare(
       `SELECT fs.open_message_id, fs.first_seen_at, fs.dropped_at, cm.*
          FROM favorite_seen fs JOIN chat_message cm ON cm.id = fs.chat_message_id
         WHERE fs.ignored = 0 ${includeDropped ? '' : 'AND fs.dropped_at IS NULL'}
           AND NOT EXISTS (SELECT 1 FROM task_message tm WHERE tm.message_id = cm.id)
-        ORDER BY cm.msg_time DESC LIMIT ?`
-    ).all(limit);
+        ORDER BY cm.msg_time DESC, cm.id DESC LIMIT ? OFFSET ?`
+    ).all(limit, offset);
     return rows.map((r) => ({
       openMessageId: r.open_message_id,
       openConversationId: r.open_conversation_id,
@@ -152,7 +164,7 @@ function queue({ limit = 50, includeDropped = false } = {}) {
       msgTime: r.msg_time,
       msgType: r.msg_type,
       text: r.snapshot_text,
-      media: JSON.parse(r.snapshot_media || '[]'),
+      media: (() => { try { return JSON.parse(r.snapshot_media || '[]'); } catch { return []; } })(),
       keyword: r.jump_keyword,
       firstSeenAt: r.first_seen_at,
       degraded: rowDegraded(r),
@@ -160,6 +172,15 @@ function queue({ limit = 50, includeDropped = false } = {}) {
       suggestion: suggestTitle(r.snapshot_text),
     }));
   });
+}
+
+function queueCount({ includeDropped = false } = {}) {
+  return db().prepare(
+    `SELECT COUNT(*) AS n
+       FROM favorite_seen fs JOIN chat_message cm ON cm.id = fs.chat_message_id
+      WHERE fs.ignored = 0 ${includeDropped ? '' : 'AND fs.dropped_at IS NULL'}
+        AND NOT EXISTS (SELECT 1 FROM task_message tm WHERE tm.message_id = cm.id)`
+  ).get().n;
 }
 
 // 定位词质量标记：直接用入库时算好的值（queue 读取若重算一遍，会与打分时的语料语境不一致）
@@ -200,14 +221,8 @@ function convert({ openMessageId, title, enterToday = false, keepFavorite = fals
     const cm = db().prepare('SELECT * FROM chat_message WHERE open_message_id = ?').get(openMessageId);
     if (!cm) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND' });
 
-    // §8.3：用户手工指定的定位词优先级最高，并标记为 overridden，UI 不再提示"独特性偏低"
-    const kw = (keywordOverride || '').trim();
-    if (kw) {
-      db().prepare('UPDATE chat_message SET jump_keyword = ?, degraded = ? WHERE id = ?')
-        .run(kw.slice(0, 60), 'overridden', cm.id);
-      cm.jump_keyword = kw;
-      cm.degraded = 'overridden';
-    }
+    // §8.3：用户手工指定的定位词属于当前任务，不污染共用同一消息的其他任务。
+    const kw = String(keywordOverride || '').trim().slice(0, 60);
 
     const finalTitle = (title && title.trim()) || suggestTitle(cm.snapshot_text) || '（未命名任务）';
     const task = sm.createTask({ title: finalTitle, source: 'favorite', at: new Date(ts) });
@@ -216,6 +231,10 @@ function convert({ openMessageId, title, enterToday = false, keepFavorite = fals
       `INSERT INTO task_message (task_id, message_id, role, is_primary, added_at)
        VALUES (?, ?, 'source', 1, ?) ON CONFLICT (task_id, message_id) DO NOTHING`
     ).run(task.id, cm.id, ts);
+    if (kw) {
+      db().prepare('UPDATE task_message SET keyword_override = ? WHERE task_id = ? AND message_id = ?')
+        .run(kw, task.id, cm.id);
+    }
 
     if (enterToday) sm.enterWorkday(task.id, localDateStr(new Date(ts)), new Date(ts));
 
@@ -230,6 +249,68 @@ function convert({ openMessageId, title, enterToday = false, keepFavorite = fals
     };
   });
   return out;
+}
+
+function resolveMessage(ref) {
+  return db().prepare('SELECT * FROM chat_message WHERE id = ? OR open_message_id = ?').get(ref, ref);
+}
+
+// 给已有任务追加一条已入库消息（FR-C5b）；首条关联自动成为主引用。
+function addTaskMessage(taskId, { messageId, role = 'context', primary = false } = {}) {
+  if (!messageId) throw Object.assign(new Error('MESSAGE_REQUIRED'), { code: 'MESSAGE_REQUIRED', http: 400 });
+  const ts = iso(new Date());
+  return tx(() => {
+    const task = sm.byId(taskId);
+    if (!task) throw Object.assign(new Error('TASK_NOT_FOUND'), { code: 'TASK_NOT_FOUND', http: 404 });
+    const msg = resolveMessage(messageId);
+    if (!msg) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND', http: 404 });
+    const hasPrimary = Boolean(db().prepare('SELECT 1 AS x FROM task_message WHERE task_id = ? AND is_primary = 1').get(taskId));
+    const makePrimary = Boolean(primary) || !hasPrimary;
+    if (makePrimary) db().prepare('UPDATE task_message SET is_primary = 0 WHERE task_id = ?').run(taskId);
+    db().prepare(
+      `INSERT INTO task_message (task_id, message_id, role, is_primary, added_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (task_id, message_id) DO UPDATE SET
+         role = excluded.role,
+         is_primary = CASE WHEN excluded.is_primary = 1 THEN 1 ELSE task_message.is_primary END`
+    ).run(taskId, msg.id, role, makePrimary ? 1 : 0, ts);
+    db().prepare('UPDATE task SET updated_at = ? WHERE id = ?').run(ts, taskId);
+    return sm.detail(taskId);
+  });
+}
+
+// 按任务修改定位词覆盖和主引用（§9.3-6）；不修改消息级默认值。
+function updateTaskMessage(taskId, messageRef, { keywordOverride, primary } = {}) {
+  if (keywordOverride === undefined && primary === undefined) {
+    throw Object.assign(new Error('无可更新字段'), { code: 'BAD_REQUEST', http: 400 });
+  }
+  if (primary !== undefined && typeof primary !== 'boolean') {
+    throw Object.assign(new Error('primary 必须是布尔值'), { code: 'BAD_REQUEST', http: 400 });
+  }
+  const ts = iso(new Date());
+  return tx(() => {
+    if (!sm.byId(taskId)) throw Object.assign(new Error('TASK_NOT_FOUND'), { code: 'TASK_NOT_FOUND', http: 404 });
+    const msg = resolveMessage(messageRef);
+    if (!msg) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND', http: 404 });
+    const link = db().prepare('SELECT * FROM task_message WHERE task_id = ? AND message_id = ?').get(taskId, msg.id);
+    if (!link) throw Object.assign(new Error('MESSAGE_NOT_LINKED'), { code: 'MESSAGE_NOT_LINKED', http: 404 });
+    if (keywordOverride !== undefined) {
+      if (keywordOverride !== null && typeof keywordOverride !== 'string') {
+        throw Object.assign(new Error('keywordOverride 必须是字符串或 null'), { code: 'BAD_REQUEST', http: 400 });
+      }
+      const value = keywordOverride === null ? null : keywordOverride.trim().slice(0, 60) || null;
+      db().prepare('UPDATE task_message SET keyword_override = ? WHERE task_id = ? AND message_id = ?')
+        .run(value, taskId, msg.id);
+    }
+    if (primary === true) {
+      db().prepare('UPDATE task_message SET is_primary = 0 WHERE task_id = ?').run(taskId);
+      db().prepare('UPDATE task_message SET is_primary = 1 WHERE task_id = ? AND message_id = ?').run(taskId, msg.id);
+    } else if (primary === false && link.is_primary) {
+      throw Object.assign(new Error('不能直接取消唯一主引用，请先把其他消息设为主引用'), { code: 'PRIMARY_REQUIRED', http: 400 });
+    }
+    db().prepare('UPDATE task SET updated_at = ? WHERE id = ?').run(ts, taskId);
+    return sm.detail(taskId);
+  });
 }
 
 function markFavoriteCleared(openMessageId, cleared = true, at = new Date(), taskId = null) {
@@ -250,6 +331,9 @@ function markFavoriteCleared(openMessageId, cleared = true, at = new Date(), tas
 }
 
 function ignore(openMessageId, at = new Date()) {
+  if (!openMessageId || typeof openMessageId !== 'string') {
+    throw Object.assign(new Error('MESSAGE_REQUIRED'), { code: 'MESSAGE_REQUIRED', http: 400 });
+  }
   const ts = iso(at);
   return tx(() => {
     db().prepare(
@@ -261,6 +345,7 @@ function ignore(openMessageId, at = new Date()) {
 }
 
 module.exports = {
-  ingestBundle, queue, convert, suggestTitle, markFavoriteCleared, ignore, upsertChatMessage,
+  ingestBundle, queue, queueCount, convert, addTaskMessage, updateTaskMessage, suggestTitle,
+  markFavoriteCleared, ignore, upsertChatMessage,
   corpusFor, rowDegraded, alternativesFor,
 };

@@ -55,7 +55,7 @@ function open() {
   fs.mkdirSync(cfg.dataDir, { recursive: true });
   fs.mkdirSync(cfg.mediaDir, { recursive: true });
 
-  // 默认 node:sqlite（零原生编译）；不可用时回退 better-sqlite3
+  // 默认 better-sqlite3；原生模块不可用时回退 node:sqlite
   db = driver.open(cfg.dbFile, process.env.DWQ_DRIVER || 'auto');
   db.pragma('journal_mode = WAL');
   db.pragma('busy_timeout = 5000');

@@ -23,8 +23,8 @@ try {
 }
 
 push('USER_TZ 可用', Boolean(cfg.userTz), `${cfg.userTz} → today=${todayLocal()}`);
-push('监听地址符合 §11.5', LOOPBACK || cfg.authMode === 'session', `host=${cfg.host} authMode=${cfg.authMode}`);
-push('DWQ_PROFILE 配置', Boolean(cfg.profile), cfg.profile || '(空：dws 将使用默认账号，多账号时不可接受)');
+push('监听地址符合 §11.5', LOOPBACK, `host=${cfg.host}（仅允许回环地址）`);
+push('DWQ_PROFILE 配置', Boolean(cfg.profile), cfg.profile ? '已配置' : '(空：dws 将使用默认账号，多账号时不可接受)');
 
 const probe = collector.probe();
 const si = collector.spawnInfo();
@@ -64,7 +64,7 @@ const fails = lines.filter((l) => l.startsWith('FAIL'));
 process.stdout.write(lines.join('\n') + '\n');
 process.stdout.write(`\n${lines.length - fails.length} pass / ${fails.length} fail\n`);
 if (fails.length) {
-  process.stdout.write('提示：读采集失败可切推送式（DWQ_COLLECTOR=push，见 README §推送模式）。\n');
+  process.stdout.write('提示：请检查 dws 安装、登录态、DWQ_PROFILE 与网络连通性。\n');
 }
 dbm.close();
 process.exit(fails.length ? 1 : 0);

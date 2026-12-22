@@ -9,7 +9,7 @@ const { localDateStr } = require('./config');
 const STATES = ['todo', 'doing', 'done', 'hold'];
 const uuid = () => crypto.randomUUID();
 const iso = (v) => (v instanceof Date ? v : new Date(v || Date.now())).toISOString();
-const fail = (code, message) => { throw Object.assign(new Error(message || code), { code }); };
+const fail = (code, message) => { throw Object.assign(new Error(message || code), { code, http: 400 }); };
 
 const byId = (id) => db().prepare('SELECT * FROM task WHERE id = ?').get(id);
 const openSession = (taskId) => db().prepare('SELECT * FROM session WHERE task_id = ? AND end_at IS NULL').get(taskId);
@@ -65,10 +65,14 @@ function setTitle(taskId, title, at = new Date()) {
 
 // 排入某工作日（FR-B8、I2/I3）
 function enterWorkday(taskId, workDate = localDateStr(new Date()), at = new Date()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(workDate || ''))) fail('BAD_WORK_DATE', 'workDate 必须是 YYYY-MM-DD');
   const ts = iso(at);
   return tx(() => {
     const task = byId(taskId);
     if (!task) fail('TASK_NOT_FOUND');
+    if (!db().prepare('SELECT 1 AS x FROM workday WHERE work_date = ?').get(workDate)) {
+      fail('NO_WORKDAY', '当天尚未开工，请先点「开工」');
+    }
     const hadOpen = Boolean(openSession(taskId));
     // I2：仅当不存在未配对时段时才开新段 → 同日重复排入幂等、跨天延续不重复开段
     if (!hadOpen) {
@@ -136,6 +140,7 @@ function setStatus(taskId, status, at = new Date()) {
   return tx(() => {
     const task = byId(taskId);
     if (!task) fail('TASK_NOT_FOUND');
+    if (task.status === 'todo' && !openSession(taskId)) return { ...task, noop: true };
     const open = openSession(taskId);
     if (open) db().prepare('UPDATE session SET end_at = ? WHERE id = ?').run(ts, open.id);
     touch(taskId, 'todo', ts);
@@ -151,6 +156,22 @@ function openWorkday(workDate = localDateStr(new Date()), at = new Date()) {
     db().prepare('INSERT INTO workday (id, work_date, open_at) VALUES (?, ?, ?) ON CONFLICT (work_date) DO NOTHING')
       .run(uuid(), workDate, ts);
     return db().prepare('SELECT * FROM workday WHERE work_date = ?').get(workDate);
+  });
+}
+
+// C 面板一次提交标题、备注、状态时保持单事务，避免后一步校验失败留下部分更新。
+function updateTask(taskId, { title, note, status } = {}, at = new Date()) {
+  if (title === undefined && note === undefined && status === undefined) fail('BAD_REQUEST', '无可更新字段');
+  if (title !== undefined && typeof title !== 'string') fail('BAD_REQUEST', 'title 必须是字符串');
+  if (note !== undefined && note !== null && typeof note !== 'string') fail('BAD_REQUEST', 'note 必须是字符串或 null');
+  return tx(() => {
+    if (!byId(taskId)) fail('TASK_NOT_FOUND');
+    if (title !== undefined) setTitle(taskId, title, at);
+    if (note !== undefined) {
+      db().prepare('UPDATE task SET note = ?, updated_at = ? WHERE id = ?').run(note, iso(at), taskId);
+    }
+    if (status !== undefined) setStatus(taskId, status, at);
+    return byId(taskId);
   });
 }
 
@@ -228,12 +249,13 @@ function board({ today = localDateStr(new Date()) } = {}) {
     const counts = db().prepare('SELECT status, COUNT(*) AS n FROM task GROUP BY status').all();
     let carried = [];
     if (wd) {
-      carried = db().prepare(
+      const openRows = db().prepare(
         `SELECT t.*, s.start_at AS open_start_at, s.id AS open_session_id
            FROM session s JOIN task t ON t.id = s.task_id
-          WHERE s.end_at IS NULL AND substr(s.start_at, 1, 10) != ?
+          WHERE s.end_at IS NULL
           ORDER BY s.start_at ASC`
-      ).all(today);
+      ).all();
+      carried = openRows.filter((r) => localDateStr(r.open_start_at) !== today);
     }
     return {
       today,
@@ -243,6 +265,37 @@ function board({ today = localDateStr(new Date()) } = {}) {
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
     };
   });
+}
+
+// A 面板：按状态、关键词和排序读取任务列表。
+function listTasks({ status = null, q = '', sort = 'updated' } = {}) {
+  if (status !== null && status !== '' && !STATES.includes(status)) fail('BAD_STATE', `未知状态: ${status}`);
+  const order = sort === 'created' ? 't.created_at DESC, t.id DESC' : 't.updated_at DESC, t.id DESC';
+  const rows = status
+    ? db().prepare(`SELECT t.* FROM task t WHERE t.status = ? ORDER BY ${order}`).all(status)
+    : db().prepare(`SELECT t.* FROM task t ORDER BY ${order}`).all();
+  const needle = String(q || '').trim().toLowerCase();
+  const items = rows.map((r) => shapeTask(r));
+  if (!needle) return items;
+  return items.filter((t) => [t.title, t.note, t.primaryMessage && t.primaryMessage.text]
+    .some((v) => String(v || '').toLowerCase().includes(needle)));
+}
+
+// B 面板：按日期倒序返回已开工日及其任务引用。
+function listWorkdays() {
+  const days = db().prepare('SELECT * FROM workday ORDER BY work_date DESC').all();
+  const byDate = db().prepare(
+    `SELECT wl.id AS work_log_id, wl.work_date, t.*
+       FROM work_log wl JOIN task t ON t.id = wl.task_id
+      WHERE wl.work_date = ?
+      ORDER BY t.updated_at DESC, t.id DESC`
+  );
+  return days.map((d) => ({
+    workDate: d.work_date,
+    openAt: d.open_at,
+    closeAt: d.close_at,
+    items: byDate.all(d.work_date).map((r) => shapeTask(r)),
+  }));
 }
 
 const safeJson = (v) => { try { return v ? JSON.parse(v) : []; } catch { return []; } };
@@ -279,6 +332,6 @@ function detail(taskId) {
 }
 
 module.exports = {
-  STATES, createTask, setTitle, setStatus, enterWorkday, complete, hold,
-  deleteWorkLog, openWorkday, board, detail, openSession, byId, primaryMessage,
+  STATES, createTask, setTitle, setStatus, updateTask, enterWorkday, complete, hold,
+  deleteWorkLog, openWorkday, board, listTasks, listWorkdays, detail, openSession, byId, primaryMessage,
 };

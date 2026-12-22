@@ -1,32 +1,76 @@
 'use strict';
 // HTTP 服务：业务 API + 采集调度 + /go 进群链接端点（§10.1、§11.2）
 const express = require('express');
+const crypto = require('crypto');
 const { cfg, LOOPBACK, todayLocal } = require('./config');
 const dbm = require('./db');
 const { db } = dbm;
 const sm = require('./state-machine');
 const inbox = require('./inbox');
 const collector = require('./collector');
+const { resolveMedia } = require('./media');
 
 const ERROR_HINTS = {
-  DWS_NOT_FOUND: '本机未找到 dws（不在 PATH）。安装见 README；或设 DWQ_COLLECTOR=push 改用推送式（§10.4）。',
+  DWS_NOT_FOUND: '本机未找到 dws（不在 PATH）。请按 README 安装，或设置 DWQ_DWS_BIN 指向可执行文件。',
   DWS_BAD_OUTPUT: 'dws 输出无法解析，请执行 dws doctor 检查。',
   DWS_TIMEOUT: 'dws 调用超时，可重试。',
   NO_WORKDAY: '今天还没开工，先点「开工」再排入任务（FR-B5）。',
-  PUSH_MODE: '当前为推送式采集（§10.4），请由 Runner 调用 POST /api/ingest。',
+  REFRESH_IN_PROGRESS: '已有一次刷新正在进行，请稍后重试。',
 };
 
-const err = (res, e) => res.status(e.http || 400).json({ error: e.code || 'INTERNAL', hint: ERROR_HINTS[e.code] || e.message || null });
-const badRequest = (code, message) => Object.assign(new Error(message || code), { code });
+const err = (res, e) => {
+  const parseError = e && (e.status === 400 || e.statusCode === 400) && e.type === 'entity.parse.failed';
+  const internal = !parseError && !e.http && (!e.code || /^(?:SQLITE|ERR_)/.test(e.code));
+  const status = e.http || e.status || e.statusCode || (internal ? 500 : 400);
+  const code = internal ? 'INTERNAL' : (e.code || 'BAD_REQUEST');
+  const hint = internal ? '服务内部错误，请查看本机日志。' : (parseError ? '请求体不是合法 JSON' : (ERROR_HINTS[e.code] || e.message || null));
+  if (internal) process.stderr.write(`daily-work internal error: ${e.code || e.name || 'ERROR'}\n`);
+  return res.status(status).json({ error: code, hint });
+};
+const badRequest = (code, message) => Object.assign(new Error(message || code), { code, http: 400 });
 const wrap = (fn) => (req, res) => { try { return fn(req, res); } catch (e) { return err(res, e); } };
+const wrapAsync = (fn) => (req, res) => Promise.resolve(fn(req, res)).catch((e) => err(res, e));
 const nowIso = () => new Date().toISOString();
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const app = express();
 app.disable('x-powered-by');
-app.use(express.json({ limit: '8mb' }));
 
-const collectInApp = () => cfg.collector === 'dws-cli';
+function loopbackHost(hostHeader) {
+  let host = String(hostHeader || '').trim().toLowerCase();
+  if (host.startsWith('[')) {
+    const end = host.indexOf(']');
+    host = end > 0 ? host.slice(1, end) : '';
+  } else {
+    host = host.split(':')[0];
+  }
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+// 仅本机使用：Host 必须指向回环地址；跨站写请求和 drive-by /go 直接拒绝。
+app.use((req, res, next) => {
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Referrer-Policy', 'no-referrer');
+  if (!loopbackHost(req.headers.host)) return res.status(403).json({ error: 'HOST_NOT_ALLOWED' });
+  const site = req.get('sec-fetch-site');
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    if (req.get('x-dwq-request') !== '1') return res.status(403).json({ error: 'CSRF_REQUIRED' });
+    const origin = req.get('origin');
+    if (origin) {
+      let parsed;
+      try { parsed = new URL(origin); } catch { return res.status(403).json({ error: 'ORIGIN_NOT_ALLOWED' }); }
+      if (!['http:', 'https:'].includes(parsed.protocol) || !loopbackHost(parsed.host)) {
+        return res.status(403).json({ error: 'ORIGIN_NOT_ALLOWED' });
+      }
+    }
+    if (site === 'cross-site') return res.status(403).json({ error: 'CROSS_SITE_REQUEST' });
+  }
+  if (req.path.startsWith('/go/') && site && !['same-origin', 'none'].includes(site)) {
+    return res.status(403).json({ error: 'CROSS_SITE_REQUEST' });
+  }
+  return next();
+});
+app.use(express.json({ limit: '8mb' }));
 
 app.get('/healthz', (req, res) => res.json({
   ok: true, tz: cfg.userTz, collector: cfg.collector,
@@ -38,18 +82,52 @@ app.get('/healthz', (req, res) => res.json({
 app.get('/api/board', wrap((req, res) => {
   const b = sm.board({ today: todayLocal() });
   const queue = inbox.queue({ limit: 50 });
-  res.json({ ...b, queue, queueCount: queue.length });
+  res.json({ ...b, queue, queueCount: inbox.queueCount() });
+}));
+
+app.get('/api/tasks', wrap((req, res) => {
+  res.json({
+    items: sm.listTasks({
+      status: req.query.status ? String(req.query.status) : null,
+      q: req.query.q ? String(req.query.q) : '',
+      sort: req.query.sort === 'created' ? 'created' : 'updated',
+    }),
+  });
 }));
 
 app.get('/api/tasks/:id', wrap((req, res) => res.json(sm.detail(req.params.id))));
 
+app.get('/api/workdays', wrap((req, res) => res.json({ items: sm.listWorkdays() })));
+
+app.get('/api/media/:key', wrap((req, res) => {
+  const file = resolveMedia(cfg.mediaDir, req.params.key);
+  if (!file) throw Object.assign(new Error('媒体文件不存在'), { code: 'MEDIA_NOT_FOUND', http: 404 });
+  res.set('Cache-Control', 'private, max-age=3600');
+  return res.sendFile(file);
+}));
+
+app.get('/api/queue', wrap((req, res) => {
+  const parsedLimit = Number.parseInt(req.query.limit, 10);
+  const parsedOffset = Number.parseInt(req.query.offset, 10);
+  const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 200) : 50;
+  const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
+  res.json({ items: inbox.queue({ limit, offset }), total: inbox.queueCount(), limit, offset });
+}));
+
 // ---------- 任务写操作 ----------
-app.post('/api/tasks', wrap((req, res) => {
+app.post('/api/tasks', wrapAsync(async (req, res) => {
   const { openMessageId, title, note, enterToday = false, keepFavorite = false } = req.body || {};
   if (!openMessageId && !(title && String(title).trim())) {
     throw badRequest('BAD_REQUEST', '需要 openMessageId 或 title 之一');
   }
-  if (!openMessageId) return res.json({ task: sm.createTask({ title, note, source: 'manual' }), needsFavoriteCancel: false });
+  if (!openMessageId) {
+    const out = dbm.tx(() => {
+      const task = sm.createTask({ title, note, source: 'manual' });
+      if (enterToday) sm.enterWorkday(task.id, todayLocal());
+      return { task: sm.byId(task.id), needsFavoriteCancel: false, detail: sm.detail(task.id) };
+    });
+    return res.json(out);
+  }
 
   const out = inbox.convert({
     openMessageId, title, enterToday,
@@ -59,24 +137,17 @@ app.post('/api/tasks', wrap((req, res) => {
   const msg = out.detail.messages[0] || {};
   let favoriteCancel = { attempted: false };
   // FR-D11：未反选保留时立即取消收藏（确认点已前移到用户的归类动作，§11.3）
-  if (out.needsFavoriteCancel && collectInApp()) {
-    const r = collector.cancelFavorite({ openMessageId: msg.openMessageId, openConversationId: msg.openConversationId });
+  if (out.needsFavoriteCancel) {
+    const r = await collector.cancelFavorite({ openMessageId: msg.openMessageId, openConversationId: msg.openConversationId });
     if (r.ok) inbox.markFavoriteCleared(msg.openMessageId, true, new Date(), out.task.id);
     favoriteCancel = { attempted: true, ok: r.ok, code: r.code || null }; // FR-D18 失败不阻塞建任务
-  } else if (out.needsFavoriteCancel && !collectInApp()) {
-    favoriteCancel = { attempted: false, deferred: true }; // 路径 2：入队由 Runner 执行
   }
   return res.json({ ...out, favoriteCancel, detail: sm.detail(out.task.id) });
 }));
 
 app.patch('/api/tasks/:id', wrap((req, res) => {
   const { title, status, note } = req.body || {};
-  if (!title && !status && note === undefined) throw badRequest('BAD_REQUEST', '无可更新字段');
-  if (title) sm.setTitle(req.params.id, title);
-  if (note !== undefined) {
-    db().prepare('UPDATE task SET note = ?, updated_at = ? WHERE id = ?').run(note, nowIso(), req.params.id);
-  }
-  if (status) sm.setStatus(req.params.id, status);
+  sm.updateTask(req.params.id, { title, status, note });
   return res.json(sm.detail(req.params.id));
 }));
 
@@ -94,52 +165,48 @@ app.delete('/api/work-logs/:id', wrap((req, res) => res.json(sm.deleteWorkLog(re
 // ---------- 收件箱 ----------
 app.post('/api/queue/ignore', wrap((req, res) => res.json(inbox.ignore(String((req.body || {}).openMessageId || '')))));
 
-app.post('/api/ingest', wrap((req, res) => {
-  const b = req.body || {};
-  if (!Array.isArray(b.favorites)) throw badRequest('BAD_REQUEST', 'favorites 必须是数组');
-  const result = inbox.ingestBundle({
-    favorites: b.favorites, messages: b.messages || [], conversations: b.conversations || [],
-    paging: b.paging || {}, full: b.full !== false, bundleId: b.bundleId || `push-${Date.now()}`,
-  });
-  return res.json({ ok: true, ...result });
-}));
-
-// fetchInbox 是 async：必须 await，否则拿到的是 Promise，fetched.ok 恒为 undefined（0.2.2 修复）
-app.post('/api/queue/refresh', async (req, res, next) => {
-  try {
-    if (!collectInApp()) throw badRequest('PUSH_MODE');
+let refreshInFlight = null;
+app.post('/api/queue/refresh', wrapAsync(async (req, res) => {
+  if (refreshInFlight) throw Object.assign(new Error('已有刷新正在进行'), { code: 'REFRESH_IN_PROGRESS', http: 409 });
+  const job = (async () => {
     const fetched = await collector.fetchInbox();
     if (!fetched.ok) throw badRequest(fetched.code || 'COLLECT_FAILED');
     const ingest = inbox.ingestBundle({
       favorites: fetched.favorites, messages: fetched.messages, conversations: fetched.conversations,
+      invalidMessageIds: fetched.invalidMessageIds || [],
       paging: fetched.paging, full: fetched.full, bundleId: `pull-${Date.now()}`,
     });
-    return res.json({ ingest, queue: inbox.queue({ limit: 50 }), hint: fetched.hint || null });
-  } catch (e) { return err(res, e); }
-});
-
-// ---------- 回跳 ----------
-app.post('/api/messages/:id/keyword', wrap((req, res) => {
-  const kw = String((req.body || {}).keyword || '').slice(0, 60);
-  const r = db().prepare('UPDATE chat_message SET jump_keyword = ? WHERE id = ? OR open_message_id = ?').run(kw, req.params.id, req.params.id);
-  return res.json({ changed: r.changes });
+    return { ingest, queue: inbox.queue({ limit: 50 }), queueCount: inbox.queueCount(), hint: fetched.hint || null };
+  })();
+  refreshInFlight = job;
+  try { return res.json(await job); } finally { if (refreshInFlight === job) refreshInFlight = null; }
 }));
 
+// ---------- 回跳 ----------
+app.post('/api/tasks/:taskId/messages', wrap((req, res) => res.json(inbox.addTaskMessage(req.params.taskId, req.body || {}))));
+app.patch('/api/tasks/:taskId/messages/:messageId', wrap((req, res) => res.json(inbox.updateTaskMessage(req.params.taskId, req.params.messageId, req.body || {}))));
+
 // 短时效入群链接，服务端换取、只在需要时生成（§11.2）
-app.get('/go/:messageId', wrap((req, res) => {
-  if (!LOOPBACK && cfg.authMode !== 'session') throw badRequest('AUTH_REQUIRED');
+app.get('/go/:messageId', wrapAsync(async (req, res) => {
   const cm = db().prepare('SELECT * FROM chat_message WHERE open_message_id = ? OR id = ?')
     .get(req.params.messageId, req.params.messageId);
   if (!cm) throw badRequest('MESSAGE_NOT_FOUND');
-  if (!collectInApp()) throw badRequest('PUSH_MODE');
-  const r = collector.run(['chat', '+chat-invite-url', '--group', cm.open_conversation_id, '--expires-seconds', '120']);
+  const audit = (outcome) => db().prepare(
+    'INSERT INTO go_audit (id, at, message_id, actor, outcome) VALUES (?, ?, ?, ?, ?)'
+  ).run(crypto.randomUUID(), nowIso(), cm.id, 'local', String(outcome).slice(0, 60));
+  const r = await collector.runAsync(['chat', '+chat-invite-url', '--group', cm.open_conversation_id, '--expires-seconds', '120']);
   if (!r.ok) {
+    audit(r.code || 'DWS_FAILED');
     return res.status(502).type('html').send(
       `<p>无法生成进群链接（${escapeHtml(r.code)}）。请改用：钉钉收藏面板点开，或复制定位词 <b>${escapeHtml(cm.jump_keyword || '')}</b> 后在群内搜索。</p>`
     );
   }
   const url = (r.data.result && r.data.result.inviteUrl) || (r.data.data && r.data.data.inviteUrl) || '';
-  if (!/^https:\/\/qr\.dingtalk\.com\/action\/joingroup\?/.test(url)) throw badRequest('DWS_BAD_OUTPUT');
+  if (!/^https:\/\/qr\.dingtalk\.com\/action\/joingroup\?/.test(url)) {
+    audit('DWS_BAD_OUTPUT');
+    throw badRequest('DWS_BAD_OUTPUT');
+  }
+  audit('redirect');
   res.set('Referrer-Policy', 'no-referrer');
   res.set('Cache-Control', 'no-store');
   return res.redirect(302, url);
@@ -161,11 +228,15 @@ app.put('/api/prefs', wrap((req, res) => {
   return res.json({ ok: true });
 }));
 
-app.get('/api/doctor', wrap((req, res) => res.json({
-  runtime: collector.probe(), db: dbm.integrityCheck(), config: {
-    collector: cfg.collector, tz: cfg.userTz, port: cfg.port, host: cfg.host, loopback: LOOPBACK, ingestKey: Boolean(cfg.ingestKey),
+app.get('/api/doctor', wrap((req, res) => {
+  const runtime = collector.spawnInfo();
+  return res.json({
+  runtime: { found: runtime.found, binKind: runtime.binKind, mode: runtime.mode || null, win32: runtime.win32 },
+  db: dbm.integrityCheck(), config: {
+    collector: cfg.collector, tz: cfg.userTz, port: cfg.port, host: cfg.host, loopback: LOOPBACK,
   },
-})));
+  });
+}));
 
 // 无凭据读取类端点统一 JSON 错误，不泄漏堆栈（§11.5）
 app.use((e, req, res, next) => (e ? err(res, e) : next()));

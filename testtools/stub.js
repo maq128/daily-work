@@ -10,7 +10,12 @@ const DISPATCH = `
 const args = process.argv.slice(2);
 const key = args.slice(0, 2).join(' ');
 const first = args[0] || '';
+const fs = require('fs');
+const path = require('path');
 const out = (s) => process.stdout.write(s + '\\n');
+if (Number(process.env.STUB_DELAY_MS || 0) > 0) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.STUB_DELAY_MS));
+}
 if (first === '--version') {
   if (process.env.STUB_FAIL_VERSION === '1') { process.stderr.write('boom\\n'); process.exit(3); }
   out('dws version v1.0.73 (e87c2d42a2ba, 2026-12-16T09:04:10Z)');
@@ -26,7 +31,30 @@ if (key === 'chat +flag-list') {
   process.exit(0);
 }
 if (key === 'chat +messages-mget') {
-  out(process.env.STUB_MGET || JSON.stringify({ success: true, result: { complete: true, messages: [] } }));
+  let payload = process.env.STUB_MGET
+    ? JSON.parse(process.env.STUB_MGET)
+    : { success: true, result: { complete: true, messages: [] } };
+  if (args.includes('--download-resources') && process.env.STUB_MEDIA_ID) {
+    const dirArg = args[args.indexOf('--output-dir') + 1] || 'downloads';
+    const dir = path.resolve(process.cwd(), dirArg);
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, process.env.STUB_MEDIA_NAME || 'sample.bin');
+    fs.writeFileSync(file, process.env.STUB_MEDIA_CONTENT || 'sample-media');
+    payload.result = payload.result || {};
+    payload.result.resourceDownloads = {
+      ok: true, failedCount: 0, partial: false,
+      downloads: [{ resourceId: process.env.STUB_MEDIA_ID, localPath: path.relative(process.cwd(), file).replace(/\\\\/g, '/'), sizeBytes: fs.statSync(file).size }],
+    };
+  }
+  out(JSON.stringify(payload));
+  process.exit(0);
+}
+if (key === 'chat +flag-cancel') {
+  const target = args[args.indexOf('--message-id') + 1] || '';
+  out(JSON.stringify({
+    ok: true, contractVersion: 'im.batch-write.v1', succeededCount: 1,
+    succeeded: [{ target }], failedCount: 0, failures: [],
+  }));
   process.exit(0);
 }
 out(JSON.stringify({ success: true, result: {} }));
@@ -60,7 +88,7 @@ function favoritesPayload() {
         openConversationId: 'cidStub==', openMessageId: 'msgStub==', tagCode: 'assetCateTagUntagged',
         message: {
           conversationId: 'cidStub==', messageId: 'msgStub==', createTime: '2026-12-20 09:00:00',
-          sender: '成员丙', senderId: 'u1', text: 'stub demo-stub-marker 待办内容',
+          sender: '成员丙', senderId: 'u1', conversationTitle: 'demo-tool', text: 'stub demo-stub-marker 待办内容',
         },
       }],
     },

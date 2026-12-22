@@ -1,17 +1,16 @@
-# 日常工作记录（daily-work）· M1 / M1b
+# 日常工作记录（daily-work）· 0.3.0
 
-依据《日常工作记录需求设计文档 v3.0》实现的第一阶段：**数据层 + 状态机 + 收件箱 + API + 采集通道**。
-本阶段**没有界面**（界面是 M2），但整条数据链路已可端到端跑通并有自动化自检。
+本机单人工作记录服务，当前包含数据层、状态机、收件箱、本机 `dws` 采集、媒体快照、备份恢复和 M2 所需读取接口。**尚未包含前端三面板界面**。
 
-M1b 变更：数据库驱动改用 **Node 内置 `node:sqlite`**，Windows 安装不再需要 Visual Studio 与 node-gyp（见 §2.1 与文末变更记录）。
+0.3.0 整改：默认使用 `better-sqlite3`；移除 Runner 推送模式和 `DWQ_INGEST_KEY`；服务只允许回环监听；补齐任务级定位词、时区延续、开工校验、媒体落盘与成套备份恢复。
 
 ## 0. 前置要求
 
 | 项 | 要求 | 说明 |
 |---|---|---|
-| **Node.js** | **≥ 22.5**（建议 24 LTS） | SQLite 用 Node 内置 `node:sqlite`，**不编译原生模块、不需要 Visual Studio**。校验：`node -p "process.versions.node"` 与 `node -p "require('node:sqlite').DatabaseSync ? 'sqlite OK' : 'no'"` |
-| 磁盘 | ≥ 50 MB | `node_modules` 只有 express；数据与媒体另计 |
-| dws CLI | 已安装 | 路径 1（`exec dws`）需要；路径 2（推送式）不需要 |
+| **Node.js** | **≥ 22.5**（当前验证 24.13） | 默认驱动 `better-sqlite3`；原生模块不可用时回退内置 `node:sqlite` |
+| 磁盘 | ≥ 50 MB | 数据与媒体另计 |
+| dws CLI | 已安装并登录 | 本机采集与取消收藏均通过 `dws` 执行 |
 | 组织授权 | 企业已开启「CLI 访问管理」 | 请向组织管理员确认 |
 | 钉钉客户端 | 运行中 | 仅回跳时需要（唤起客户端） |
 
@@ -21,21 +20,23 @@ M1b 变更：数据库驱动改用 **Node 内置 `node:sqlite`**，Windows 安�
 daily-work/
 ├─ .env.example              配置模板（复制为 .env）
 ├─ .gitignore                排除 data/ *.db* backups/ .env
-├─ migrations/001_init.sql   建表（幂等，可重复执行）
+├─ migrations/               001 建表、002 定位词质量、003 移除推送队列并增加 /go 审计
 ├─ src/
-│  ├─ driver.js                SQLite 驱动适配（node:sqlite 优先，回退 better-sqlite3）
+│  ├─ driver.js                SQLite 驱动适配（better-sqlite3 优先，回退 node:sqlite）
 │  ├─ config.js              环境变量、USER_TZ 日期计算
 │  ├─ db.js                  连接层（WAL + foreign_keys 自检 + 迁移执行）
 │  ├─ state-machine.js       状态机与不变式 I1–I5、§9.3 事务规则
 │  ├─ inbox.js               收藏摄入、队列差集、转任务、§10.4.2 消失推断
 │  ├─ keyword.js             §8.3 定位词提取
-│  ├─ collector.js           exec dws（路径 1）
+│  ├─ collector.js           异步调用 dws、分页/富化/媒体下载 ledger
+│  ├─ media.js               媒体内容寻址落盘与安全读取
 │  ├─ server.js              HTTP API + /go 进群链接端点
 │  ├─ doctor.js / migrate.js 自检与迁移 CLI
-├─ scripts/e2e-smoke.js      端到端冒烟（12 项）
-├─ scripts/backup.js         VACUUM INTO 快照 + 滚动保留
+├─ scripts/e2e-smoke.js      端到端冒烟（使用 dws 桩，不接触真实数据）
+├─ scripts/backup.js         数据库 + 媒体目录成套备份
+├─ scripts/restore.js        哈希校验后恢复到指定目录
 ├─ scripts/collect-probe.js  路径 1 子进程探针（供 test/collect-child）
-└─ test/                     node:test 单测（38 项，运行在 node:sqlite 上）
+└─ test/                     node:test 单测
 ```
 
 ## 2. 安装与启动（Windows PowerShell）
@@ -43,11 +44,11 @@ daily-work/
 ```powershell
 Set-Location .\daily-work
 
-# 0) 先确认 Node 版本 ≥ 22.5（内置 node:sqlite 的起点）
+# 0) 先确认 Node 版本 ≥ 22.5
 node -v
 
-# 1) 装依赖：只有 express，不会触发 node-gyp
-npm install --registry=https://registry.npmmirror.com
+# 1) 安装依赖（express + better-sqlite3）
+npm install
 
 # 2) dws（已装可跳过；组织需已开启「CLI 访问管理」）
 npm install -g dingtalk-workspace-cli --registry=https://registry.npmmirror.com
@@ -57,9 +58,9 @@ dws profile list         # 复制 profile 列，形如 corpId:userId
 # 3) 配置并自检
 copy .env.example .env   # 编辑 .env，填入 DWQ_PROFILE
 npm run doctor           # 期望全 PASS（本机首次跑必做）
-npm run migrate          # 期望 schema=001_init / integrity ok
-npm test                 # 期望：Windows 44 pass；Linux 43 pass + 1（win32 专用用例自动 skip）
-npm run smoke            # 期望 SMOKEPASS 12
+npm run migrate          # 期望 schema=003_remove_push_mode / integrity ok
+npm test                 # 当前 86 项全部通过
+npm run smoke            # 期望 SMOKEPASS 13
 
 # 4) 启动
 npm start                # http://127.0.0.1:8787/healthz
@@ -69,23 +70,22 @@ npm start                # http://127.0.0.1:8787/healthz
 
 ### 2.1 驱动说明与排错
 
-- 默认驱动 `node:sqlite`。若你的 Node < 22.5 且能接受原生包，可显式回退：`npm i better-sqlite3` 后设 `DWQ_DRIVER=better-sqlite3`。
-- 历史问题（M1 首包）：曾用 `better-sqlite3@13` 为主驱动，它在 Windows 上偶发**不命中预编译包 → 回落 node-gyp 源码编译 → 缺 Visual Studio C++ 工具链而安装失败**。该包本应提供 `prebuilds/win32-x64.node`（Node-API），失败通常源于 `npm config get build-from-source=true`、镜像包缺 `prebuilds/`、或 Node ABI 无匹配产物。M1b 起改为内置驱动，从根上绕开这一类环境赌局。
-- 若 `npm run doctor` 报 `NO_SQLITE_DRIVER`：升级 Node 即可，不需要装编译器。
-- 运行 `node:sqlite` 时 Node 可能打印 `ExperimentalWarning: SQLite is an experimental feature`——**这是预期噪声**，不影响正确性；本项目的全部 38 项单测 + 12 项冒烟都在该驱动上通过。
+- 默认驱动为 `better-sqlite3@13.2.0`；若当前平台原生模块加载失败，会自动回退 `node:sqlite`。可用 `DWQ_DRIVER=better-sqlite3` 或 `DWQ_DRIVER=node` 显式指定。
+- 回退到 `node:sqlite` 时出现 `ExperimentalWarning` 属于运行时提示。
+- 若 `npm run doctor` 报 `NO_SQLITE_DRIVER`，请检查 `npm install` 是否完成以及 Node 版本。
 
 ## 3. 采集通道
 
-| 配置 | 行为 |
-|---|---|
-| `DWQ_COLLECTOR=dws-cli`（默认） | 服务内 `exec dws`：`chat +flag-list --page-all` → `chat +messages-mget`（每批 ≤50）→ `chat +conversation-info` 补群名；转任务成功后 `chat +flag-cancel` |
-| `DWQ_COLLECTOR=push` | 服务零凭据，外部 Runner `POST /api/ingest` 推 bundle（设计见文档 §10.4） |
+采集只保留本机 `dws` 通道，不提供外部 Runner 推送入口。流程为 `chat +flag-list --page-all` → `chat +messages-mget --download-resources`（每批 ≤50）→ `chat +conversation-info` 补群名；转任务成功后执行 `chat +flag-cancel`。
 
 关键纪律（已实现）：
 
 - 所有 dws 调用**显式带 `--profile $DWQ_PROFILE`**，凭据由 CLI 自管，代码里不存在读 token 的路径
 - 命令失败只回传**错误类别码**（`DWS_NOT_FOUND` / `DWS_TIMEOUT` / …），stderr 原文不落日志、不进响应
-- `+flag-list` 的 `complete / hasMore / partial / failures` 原样入库；**非全量完整时不做"消失"推断**，队列会标 `incomplete`
+- 采集通过异步子进程执行，不阻塞 HTTP 事件循环；同一时间只允许一次刷新，并发请求返回 `REFRESH_IN_PROGRESS`
+- `+flag-list` 的 `complete / hasMore / partial / failures` 与富化、媒体下载失败统一进入 `paging`；任何富化失败都会让 `incomplete=true`
+- 下载到 `DATA_DIR/.dws-downloads/` 的临时文件按 SHA-256 移入 `MEDIA_DIR`，数据库只存相对 key、哈希和大小
+- `mget` 明确返回不存在/已撤回的消息会写 `source_valid=0`，原文本与媒体快照保留
 
 ## 4. API（M1 已实现）
 
@@ -93,6 +93,8 @@ npm start                # http://127.0.0.1:8787/healthz
 |---|---|---|
 | GET | `/healthz` | 探活（tz / collector / loopback） |
 | GET | `/api/board` | A+B 一次拉取：今日项、延续项、四状态计数、待归类队列 |
+| GET | `/api/tasks?status=&q=&sort=` | A 面板任务列表，支持状态、关键词和排序 |
+| GET | `/api/workdays` | B 面板历史工作日及其任务引用 |
 | GET | `/api/tasks/:id` | C 详情（时段、消息快照、历史、引用） |
 | POST | `/api/tasks` | 建任务：`{openMessageId}` 从收藏转，或 `{title,note}` 纯文本 |
 | PATCH | `/api/tasks/:id` | 改标题 / 状态 / 备注 |
@@ -100,48 +102,72 @@ npm start                # http://127.0.0.1:8787/healthz
 | POST | `/api/workday/open` | 开工（幂等） |
 | DELETE | `/api/work-logs/:id` | 解除当日引用（§9.3-4 连带规则） |
 | POST | `/api/queue/ignore` | 忽略一条收藏（FR-D4） |
-| POST | `/api/ingest` | bundle 摄入 |
+| GET | `/api/queue?limit=&offset=` | 待归类队列分页与准确总数 |
 | POST | `/api/queue/refresh` | 触发一次采集 + 摄入 |
-| POST | `/api/messages/:id/keyword` | 覆盖定位词 |
+| POST | `/api/tasks/:taskId/messages` | 给任务追加已入库消息 |
+| PATCH | `/api/tasks/:taskId/messages/:messageId` | 按任务覆盖定位词或切换主引用 |
+| GET | `/api/media/:key` | 读取已落盘媒体快照 |
 | GET | `/go/:messageId` | 实时换取**短时效**入群链接并 302（§11.2） |
 | GET/PUT | `/api/prefs` | 读写界面偏好 |
+
+所有写请求必须带 `X-DWQ-Request: 1`，用于阻止跨站简单请求；浏览器跨站 Origin 会被拒绝。
 
 ## 5. 状态机与数据库
 
 - 四态 `todo / doing / done / hold`，`doing` 由「排入工作日」产生，不可手选
 - `doing ⟺ 存在未配对时段`（`uq_session_open` 部分唯一索引 + 事务内派生）
+- `setStatus('doing')` 与 `/enter` 共用状态机内的开工校验，未开工返回 `NO_WORKDAY`
 - 时段可多条（开始/完成时间不唯一），重开不清历史
 - `work_log(task_id, work_date)` 唯一；`session(task_id) WHERE end_at IS NULL` 唯一
 - 所有时间为 UTC ISO-8601 文本；日期归属（`work_date`、今天、延续）由服务端按 `USER_TZ` 算，**不使用 SQLite 的 `localtime`**
+- 今日延续项也按 `localDateStr` 比较，本地午夜前后不会重复归类
+- 定位词默认值在 `chat_message.jump_keyword`，任务级覆盖只写 `task_message.keyword_override`
+- 标题、备注、状态一次 PATCH 在同一事务内提交，失败整体回滚
 - **`PRAGMA foreign_keys=ON` 在每个连接建立时执行并断言**：未生效则 `db.js` 启动即抛 `DB_MISCONFIG`
 
 ## 6. 备份与恢复
 
-- `npm run backup` → `VACUUM INTO` 出单个 `.db` 到 `backups/worklog-YYYYMMDDTHH.db`，滚动保留 `DWQ_BACKUP_KEEP`（默认 7）份
-- 建议：定时任务每天一次；把 `backups/` 与 `data/media/` 同步到已有企业云盘目录
-- **恢复 = 换文件**：停止服务 → 用备份覆盖 `data/worklog.db`（连同 `-wal`/`-shm` 一并删除）→ 重启 → `npm run doctor` 校验 `integrity ok`
-- ⚠️ 备份文件含全部聊天原文与图片引用，按私密处理，不提交仓库、不放共享目录
+- `npm run backup` → 在 `backups/worklog-YYYYMMDDTHH/` 生成 `worklog.db`、`media/`、`manifest.json`；数据库用 `VACUUM INTO`，媒体与数据库哈希写入 manifest，目标数据库需通过只读 `integrity_check`
+- `DWQ_BACKUP_KEEP` 必须是正整数（默认 7）；只保留最近 N 份成套备份
+- 恢复：`npm run restore -- --from backups/worklog-YYYYMMDDTHH --to D:\path\to\new-data-dir`；先校验数据库和全部媒体哈希，再复制到目标目录
+- 恢复到非空目录必须显式加 `--force`，脚本只替换目标下的 `worklog.db*` 与 `media/`
+- ⚠️ 备份目录含全部聊天原文与图片，按私密处理，不提交仓库、不放公开共享目录
 
 ## 7. 安全边界
 
-- 默认只监听 `127.0.0.1`；设非 loopback 但未设 `AUTH_MODE=session` 时**启动直接失败**
+- 当前版本只允许 `127.0.0.1 / localhost / ::1`，任何非回环 `HOST` 在配置阶段直接失败
+- 请求 `Host` 必须是回环地址；写请求必须带 `X-DWQ-Request: 1`；带非回环 `Origin` 或 `Sec-Fetch-Site: cross-site` 的写请求被拒绝
+- `/go` 拒绝跨站导航并写入 `go_audit`（只记消息内部 ID、调用者和结果类别，不记 token/URL）
+- `/api/doctor` 不返回本机 profile 列表、用户名或解析到的绝对路径
 - `/go` 的链接每次实时换取、`--expires-seconds 120`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`
 - 页面不得自行拼接 `dingtalk://` 目标，跳转地址只来自服务端
 
-## 8. 与需求设计文档 v3.0 的偏差
+## 8. 实现口径
 
 1. `MEDIA_DIR` 未做成独立环境变量：代码固定为 `DATA_DIR/media`，避免两个配置指向不一致（`.env.example` 已移除该项）
 2. §9.3-4「当天仍有其它 WorkLog 引用则保留时段」这一分支在 I3 生效期间**数据库层不可达**（唯一索引拦下同日两条）。代码保留该判断并加了回归用例，将来若放开同日多条引用即可复用
+3. 采集只实现本机 `dws-cli`；Runner 推送协议、`DWQ_INGEST_KEY` 与 `pending_action` 已移除
+4. 数据库默认 `better-sqlite3`，`node:sqlite` 仅作兼容回退
 
 ## 9. 尚未实现（后续阶段）
 
-- M2：三面板界面（B 左 / A 右 / C 下、倒 T 分隔条与比例持久化、单抽屉、焦点双向高亮、chatId 手工录入入口）
-- M3：`/go` 的前端接入、定位词剪贴板一键、L2 兜底文案
-- 待验证项：文档 §14 其余条目
+- M2：React + TypeScript + Vite 三面板界面、倒 T 分隔条、焦点联动、写操作接入
+- M3：`/go` 前端接入、定位词剪贴板一键、L2 兜底文案
+- 真实 `dws --download-resources` 下载字段仍需在目标机器用一条真实收藏验证；当前自动化使用符合公开契约的桩
+- 公网部署、真正登录会话与 HTTPS 尚未实现，当前版本主动禁止非回环监听
 
 ---
 
-## 变更记录（0.2.8）
+## 变更记录（0.3.0）
+
+- 默认数据库驱动切换为 `better-sqlite3@13.2.0`，保留 `node:sqlite` 回退；Windows/Node 24 已验证 WAL、外键与完整性检查
+- 删除 Runner 推送模式、`DWQ_INGEST_KEY`、`/api/ingest`、`pending_action` 及相关配置
+- 服务强制只允许回环监听；新增 Host/Origin/CSRF 请求边界；`/api/doctor` 脱敏
+- 修复任务级定位词串扰、UTC 截断导致午夜延续项重复、`doing` 绕过开工、取消收藏参数错位
+- 采集改为异步子进程并加刷新互斥；新增媒体内容寻址落盘、来源失效标记、分页队列、任务/工作日读取接口
+- 备份改为数据库与媒体成套备份，新增 `npm run restore` 哈希校验恢复
+
+## 历史变更记录（0.2.8 及以前）
 - **遗留数据回填**：0.2.7 只修正"新采集"的时间格式，升级前已入库的行仍是裸串；而这些收藏可能已被你取消或打标签（§7 结论17 让它们对接口不可见），**无法靠重新采集覆盖**。新增 `src/backfill.js`：启动期一次性把裸串按 `USER_TZ` 补成带偏移 ISO，跳过带标记/日期-only 的值，可重复执行，`dwq_meta` 记幂等标记，`npm start` 日志会打印 `msg_time 回填 N/M 行`
 - 教训入档：凡是"采集时才转换"的字段，必须同时给出**已落库旧数据的迁移路径**，否则修复只覆盖增量
 - 回归：**74 tests / 74 pass / 0 skip**（新增 6 条回填用例）
@@ -175,7 +201,7 @@ npm start                # http://127.0.0.1:8787/healthz
 - 用例新增：绝对路径无扩展名但同名 `.cmd` 存在（你的真实故障）、PATH 上只有 `dws.cmd`、显式 `.exe` 缺失不猜、批处理不再 direct→shell 双试、含空格可执行文件加引号、当前平台真实 spawn 一次
 - 又自毁一次并被抓：整段替换时误删 `let spawnMode` 声明（0.2.4 删过 `resetSpawnMode`）——两次都是"整段替换不复核"，测试当场 `ReferenceError` 暴露
 - 结果：**47 tests / 47 pass / 0 skip**；冒烟 12/12
-- 已知遗留（不阻塞 M2）：`DWQ_COLLECTOR=dws-cli` 下若 `dws.cmd` 内部再调用 `node`，PATH 需含 node 目录（你的环境本就满足）
+- 历史说明：Windows 下若 `dws.cmd` 内部再调用 `node`，PATH 需含 node 目录
 
 ### 0.2.5（2026-12-22）· 你 `npm test` 的两个失败各有其意
 | 用例 | 判定 | 处置 |

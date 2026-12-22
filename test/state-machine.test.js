@@ -25,6 +25,7 @@ test('I1/I2 · 排入今天开一条未配对段，重复排入不再开段（§
   assert.equal(t.status, 'todo');
   assert.equal(openOf(t.id), undefined);
 
+  sm.openWorkday('2026-12-21', D('2026-12-21T00:10:00Z'));
   sm.enterWorkday(t.id, '2026-12-21', D('2026-12-21T01:00:00Z'));
   assert.equal(sm.byId(t.id).status, 'doing');
   assert.equal(sessions(t.id).length, 1);
@@ -37,6 +38,7 @@ test('I1/I2 · 排入今天开一条未配对段，重复排入不再开段（§
 
 test('R1 · 标记完成配对未配对段；从待处理直接完成补零长段', () => {
   const a = mk('正常完成');
+  sm.openWorkday('2026-12-21', D('2026-12-21T00:10:00Z'));
   sm.enterWorkday(a.id, '2026-12-21', D('2026-12-21T01:00:00Z'));
   const r = sm.complete(a.id, D('2026-12-21T02:00:00Z'));
   assert.equal(r.status, 'done');
@@ -57,6 +59,7 @@ test('重开 · 已处理再次排入今天 → 记新开始时间，历史时�
   const t = mk('重开任务');
   sm.enterWorkday(t.id, '2026-12-21', D('2026-12-21T01:00:00Z'));
   sm.complete(t.id, D('2026-12-21T02:00:00Z'));
+  sm.openWorkday('2026-12-22', D('2026-12-22T00:10:00Z'));
   const out = sm.enterWorkday(t.id, '2026-12-22', D('2026-12-22T01:00:00Z'));
   assert.equal(out.reopened, true);
   assert.equal(out.status, 'doing');
@@ -69,6 +72,7 @@ test('重开 · 已处理再次排入今天 → 记新开始时间，历史时�
 
 test('搁置 · 删除最后一个未配对段，历史配对段保留（§9.3-3）', () => {
   const t = mk('搁置任务');
+  sm.openWorkday('2026-12-20', D('2026-12-20T00:10:00Z'));
   sm.enterWorkday(t.id, '2026-12-20', D('2026-12-20T01:00:00Z'));
   sm.complete(t.id, D('2026-12-20T04:00:00Z'));   // 配上一段
   sm.enterWorkday(t.id, '2026-12-21', D('2026-12-21T01:00:00Z')); // 再开一段
@@ -84,6 +88,7 @@ test('搁置 · 删除最后一个未配对段，历史配对段保留（§9.3-3
 test('解除引用（FR-B4/§9.3-4）· 当天唯一引用才连带删段', () => {
   // I3 生效期间"当天多条引用"不可构造：唯一索引直接拦下（此断言同时证明 §9.3-4 的另一分支当前不可达）
   const t = mk('删引用');
+  sm.openWorkday('2026-12-21', D('2026-12-21T00:10:00Z'));
   sm.enterWorkday(t.id, '2026-12-21', D('2026-12-21T01:00:00Z'));
   assert.throws(
     () => dbm.db().prepare('INSERT INTO work_log (id, task_id, work_date, created_at) VALUES (?, ?, ?, ?)')
@@ -140,7 +145,11 @@ test('未开工时延续项不显示（FR-B5/§14-Q6 默认）', () => {
 
 test('setStatus 派生一致性 · doing 只能由排入今天产生（I1）', () => {
   const t = mk('状态派生');
-  const r = sm.setStatus(t.id, 'doing', D('2026-12-21T01:00:00Z'));
+  assert.throws(() => sm.setStatus(t.id, 'doing', D('2026-12-28T01:00:00Z')),
+    (e) => e.code === 'NO_WORKDAY', '未开工不得通过改状态绕过');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ?').get(t.id).n, 0);
+  sm.openWorkday('2026-12-28', D('2026-12-28T00:10:00Z'));
+  const r = sm.setStatus(t.id, 'doing', D('2026-12-28T01:00:00Z'));
   assert.equal(r.status, 'doing');
   assert.ok(sm.openSession(t.id), 'doing 必有未配对段');
   sm.setStatus(t.id, 'hold');
@@ -157,6 +166,7 @@ test('开工幂等（FR-B5）', () => {
 
 test('外键级联依赖 PRAGMA foreign_keys=ON（§9.4）', () => {
   const t = mk('级联');
+  sm.openWorkday('2026-12-21', D('2026-12-21T00:10:00Z'));
   sm.enterWorkday(t.id, '2026-12-21', D('2026-12-21T01:00:00Z'));
   sm.complete(t.id, D('2026-12-21T02:00:00Z'));
   dbm.db().prepare('DELETE FROM task WHERE id = ?').run(t.id);

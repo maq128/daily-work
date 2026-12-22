@@ -1,8 +1,6 @@
 'use strict';
 // 路径 1（dws-cli 采集）的回归测试。
-// 背景：0.2.1 及以前 server.js 调 fetchInbox() 未 await（它是 async），
-// 导致 refresh 永远拿不到数据；冒烟跑的是 push 模式，绕过了这段代码，所以漏检。
-// 这里用独立子进程 + 独立 env 覆盖三条分支；桩为跨平台实现，Windows 同样真实执行。
+// 这里用独立子进程 + 独立 env 覆盖采集路径；桩为跨平台实现，Windows 同样真实执行。
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('fs');
@@ -22,7 +20,7 @@ function assertNoCrash(out) {
     `子进程出现真实异常: ${out.stderr}`);
 }
 
-function runProbe(env) {
+function runProbe(env, inspect = null) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dwq-probe-'));
   const r = spawnSync(process.execPath, [PROBE], {
     cwd: ROOT,
@@ -30,23 +28,21 @@ function runProbe(env) {
     timeout: 40000,
     env: { ...process.env, DATA_DIR: dataDir, USER_TZ: 'UTC', ...env },
   });
-  try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
+  try {
+    if (inspect) inspect(dataDir);
+  } finally {
+    try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch {}
+  }
   return { stdout: (r.stdout || '').trim(), stderr: (r.stderr || '').trim(), status: r.status };
 }
 
 test('路径 1 未就绪时明确失败，不误报成功、不崩溃', () => {
-  const out = runProbe({ DWQ_COLLECTOR: 'dws-cli', DWQ_DWS_BIN: 'definitely-not-a-real-dws-binary' });
+  const out = runProbe({ DWQ_DWS_BIN: 'definitely-not-a-real-dws-binary' });
   assertNoCrash(out);
   const parsed = JSON.parse(out.stdout);
   assert.equal(parsed.status, 400);
   assert.equal(parsed.body.error, 'DWS_NOT_FOUND',
     'spawn ENOENT 必须映射成 DWS_NOT_FOUND（旧实现会掉到 DWS_BAD_OUTPUT / undefined）');
-});
-
-test('push 模式下 refresh 明确拒绝（不触碰 dws）', () => {
-  const out = runProbe({ DWQ_COLLECTOR: 'push' });
-  const parsed = JSON.parse(out.stdout);
-  assert.equal(parsed.body.error, 'PUSH_MODE');
 });
 
 test('stub dws：路径 1 端到端可读能入库（验证 await + 解析契约，跨平台）', () => {
@@ -55,7 +51,6 @@ test('stub dws：路径 1 端到端可读能入库（验证 await + 解析契约
   const stub = makeStub();
   try {
     const out = runProbe({
-      DWQ_COLLECTOR: 'dws-cli',
       DWQ_DWS_BIN: stub.bin,
       STUB_FAVORITES: favoritesPayload(),
     });
@@ -68,5 +63,49 @@ test('stub dws：路径 1 端到端可读能入库（验证 await + 解析契约
     assert.equal(parsed.body.queue[0].openConversationId, 'cidStub==');
     assert.equal(parsed.body.queue[0].senderName, '成员丙');
     assert.match(parsed.body.queue[0].keyword || '', /demo-stub-marker/, '定位词应在入库时生成');
+  } finally { cleanup(stub); }
+});
+
+test('stub dws：消息图片下载后按内容哈希落盘并可读取', () => {
+  const stub = makeStub();
+  const mget = {
+    success: true,
+    result: {
+      complete: true,
+      messages: [{
+        openMessageId: 'msgStub==', openConversationId: 'cidStub==', senderName: '成员丙',
+        msgTime: '2026-12-20T09:00:00+08:00', msgType: 'image', text: null,
+        resourceRefs: [{ resourceId: 'media-review-1', type: 'mediaId' }],
+      }],
+      failures: [], notFoundMessageIds: [],
+    },
+  };
+  let captured = null;
+  try {
+    const out = runProbe({
+      DWQ_DWS_BIN: stub.bin,
+      STUB_FAVORITES: favoritesPayload(),
+      STUB_MGET: JSON.stringify(mget),
+      STUB_MEDIA_ID: 'media-review-1',
+      STUB_MEDIA_NAME: 'photo.bin',
+      STUB_MEDIA_CONTENT: 'snapshot-media-bytes',
+    }, (dataDir) => {
+      const files = fs.readdirSync(path.join(dataDir, 'media')).filter((n) => n !== '');
+      const key = files[0];
+      captured = {
+        fileCount: files.length,
+        key,
+        bytes: key ? fs.readFileSync(path.join(dataDir, 'media', key), 'utf8') : null,
+        tempExists: fs.existsSync(path.join(dataDir, '.dws-downloads')),
+      };
+    });
+    assertNoCrash(out);
+    const parsed = JSON.parse(out.stdout);
+    assert.equal(parsed.status, 200, JSON.stringify(parsed.body));
+    const media = parsed.body.queue[0].media[0];
+    assert.equal(media.key, captured.key);
+    assert.match(media.sha256, /^[a-f0-9]{64}$/);
+    assert.equal(captured.bytes, 'snapshot-media-bytes');
+    assert.equal(captured.tempExists, false, '临时下载目录应已清理');
   } finally { cleanup(stub); }
 });

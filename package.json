@@ -1,6 +1,6 @@
 {
   "name": "daily-work",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "private": true,
   "description": "日常工作记录 · 本地服务（需求设计文档 v3.7 / M1）",
   "type": "commonjs",
@@ -11,12 +11,14 @@
     "doctor": "node src/doctor.js",
     "test": "node --test",
     "smoke": "node scripts/e2e-smoke.js",
-    "backup": "node scripts/backup.js"
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore.js"
   },
   "engines": {
     "node": ">=22.5"
   },
   "dependencies": {
+    "better-sqlite3": "^13.2.0",
     "express": "^5.1.0"
   }
 }
