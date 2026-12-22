@@ -1,0 +1,17 @@
+# 依赖
+node_modules/
+
+# 数据与凭据：整目录含全部群聊原文与图片，绝不入库（§11.1、§11.5）
+data/
+*.db
+*.db-wal
+*.db-shm
+backups/
+
+# 配置与密钥
+.env
+.env.local
+
+# 系统/编辑器
+.DS_Store
+Thumbs.db

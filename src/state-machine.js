@@ -1,0 +1,284 @@
+'use strict';
+// 状态机与不变式实现（§3.3 / §3.4 / §9.3）
+// I1 处理中 ⟺ 存在未配对时段   I2 开段幂等   I3 同日归一
+// I4 删除只解除引用   I5 历史不可覆盖
+const crypto = require('crypto');
+const { db, tx } = require('./db');
+const { localDateStr } = require('./config');
+
+const STATES = ['todo', 'doing', 'done', 'hold'];
+const uuid = () => crypto.randomUUID();
+const iso = (v) => (v instanceof Date ? v : new Date(v || Date.now())).toISOString();
+const fail = (code, message) => { throw Object.assign(new Error(message || code), { code }); };
+
+const byId = (id) => db().prepare('SELECT * FROM task WHERE id = ?').get(id);
+const openSession = (taskId) => db().prepare('SELECT * FROM session WHERE task_id = ? AND end_at IS NULL').get(taskId);
+const lastClosed = (taskId) => db().prepare(
+  'SELECT end_at FROM session WHERE task_id = ? AND end_at IS NOT NULL ORDER BY end_at DESC LIMIT 1'
+).get(taskId);
+const primaryMessage = (taskId) => db().prepare(
+  `SELECT cm.*, tm.role, tm.keyword_override, tm.is_primary
+     FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
+    WHERE tm.task_id = ?
+    ORDER BY tm.is_primary DESC, tm.added_at DESC LIMIT 1`
+).get(taskId);
+
+function history(taskId, from, to, reason, at) {
+  db().prepare('INSERT INTO status_history (id, task_id, from_status, to_status, reason, at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(uuid(), taskId, from, to, reason, at);
+}
+function touch(taskId, status, at) {
+  db().prepare('UPDATE task SET status = ?, updated_at = ? WHERE id = ?').run(status, at, taskId);
+}
+function setTaskSql() {
+  return db().prepare(
+    `INSERT INTO task (id, title, note, source, status, created_at, updated_at)
+     VALUES (@id, @title, @note, @source, @status, @ts, @ts)`
+  );
+}
+
+function createTask({ title, note = null, source = 'favorite', status = 'todo', at = new Date() } = {}) {
+  if (!title || !String(title).trim()) fail('TITLE_REQUIRED', '任务标题不能为空');
+  if (!STATES.includes(status)) fail('BAD_STATE', `未知状态: ${status}`);
+  const id = uuid();
+  const ts = iso(at);
+  return tx(() => {
+    setTaskSql().run({ id, title: String(title).trim(), note, source, status, ts });
+    // I1：doing 必须伴随未配对段
+    if (status === 'doing') {
+      db().prepare('INSERT INTO session (id, task_id, start_at, created_at) VALUES (?, ?, ?, ?)').run(uuid(), id, ts, ts);
+    }
+    history(id, null, status, 'edit', ts);
+    return byId(id);
+  });
+}
+
+function setTitle(taskId, title, at = new Date()) {
+  if (!title || !String(title).trim()) fail('TITLE_REQUIRED');
+  const ts = iso(at);
+  return tx(() => {
+    if (!byId(taskId)) fail('TASK_NOT_FOUND');
+    db().prepare('UPDATE task SET title = ?, updated_at = ? WHERE id = ?').run(String(title).trim(), ts, taskId);
+    return byId(taskId);
+  });
+}
+
+// 排入某工作日（FR-B8、I2/I3）
+function enterWorkday(taskId, workDate = localDateStr(new Date()), at = new Date()) {
+  const ts = iso(at);
+  return tx(() => {
+    const task = byId(taskId);
+    if (!task) fail('TASK_NOT_FOUND');
+    const hadOpen = Boolean(openSession(taskId));
+    // I2：仅当不存在未配对时段时才开新段 → 同日重复排入幂等、跨天延续不重复开段
+    if (!hadOpen) {
+      db().prepare('INSERT INTO session (id, task_id, start_at, created_at) VALUES (?, ?, ?, ?)').run(uuid(), taskId, ts, ts);
+    }
+    // I3：同任务同日归一
+    db().prepare(
+      `INSERT INTO work_log (id, task_id, work_date, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (task_id, work_date) DO UPDATE SET created_at = excluded.created_at`
+    ).run(uuid(), taskId, workDate, ts);
+
+    const reopened = task.status === 'done';
+    if (task.status !== 'doing') {
+      touch(taskId, 'doing', ts);
+      history(taskId, task.status, 'doing', reopened ? 'reopen' : 'enter_workday', ts);
+    }
+    return { ...byId(taskId), reopened, hadOpen, workDate };
+  });
+}
+
+// 标记完成（§3.3 + R1）
+function complete(taskId, at = new Date()) {
+  const ts = iso(at);
+  return tx(() => {
+    const task = byId(taskId);
+    if (!task) fail('TASK_NOT_FOUND');
+    if (task.status === 'done') return { ...task, noop: true };
+    const open = openSession(taskId);
+    if (open) {
+      db().prepare('UPDATE session SET end_at = ? WHERE id = ?').run(ts, open.id);
+    } else {
+      // R1：补 start=end=now 的零长段（开始时间允许在 C 面板手工修正）
+      db().prepare('INSERT INTO session (id, task_id, start_at, end_at, zero_length, created_at) VALUES (?, ?, ?, ?, 1, ?)')
+        .run(uuid(), taskId, ts, ts, ts);
+    }
+    touch(taskId, 'done', ts);
+    history(taskId, task.status, 'done', 'complete', ts);
+    return { ...byId(taskId), openedZeroLength: !open };
+  });
+}
+
+// 标记搁置（§9.3-3）：删除最后一个未配对段，历史配对段一律保留
+function hold(taskId, at = new Date()) {
+  const ts = iso(at);
+  return tx(() => {
+    const task = byId(taskId);
+    if (!task) fail('TASK_NOT_FOUND');
+    const open = openSession(taskId);
+    if (open) db().prepare('DELETE FROM session WHERE id = ?').run(open.id);
+    if (task.status !== 'hold') {
+      touch(taskId, 'hold', ts);
+      history(taskId, task.status, 'hold', 'hold', ts);
+    }
+    return { ...byId(taskId), sessionDeleted: Boolean(open) };
+  });
+}
+
+// C 面板改状态（FR-C6）；doing 不可手动选，只能由排入今天产生（I1）
+function setStatus(taskId, status, at = new Date()) {
+  if (!STATES.includes(status)) fail('BAD_STATE', `未知状态: ${status}`);
+  if (status === 'doing') return enterWorkday(taskId, localDateStr(at), at);
+  if (status === 'done') return complete(taskId, at);
+  if (status === 'hold') return hold(taskId, at);
+  const ts = iso(at);
+  return tx(() => {
+    const task = byId(taskId);
+    if (!task) fail('TASK_NOT_FOUND');
+    const open = openSession(taskId);
+    if (open) db().prepare('UPDATE session SET end_at = ? WHERE id = ?').run(ts, open.id);
+    touch(taskId, 'todo', ts);
+    history(taskId, task.status, 'todo', 'edit', ts);
+    return { ...byId(taskId), closedOpen: Boolean(open) };
+  });
+}
+
+// 开工（FR-B5），幂等
+function openWorkday(workDate = localDateStr(new Date()), at = new Date()) {
+  const ts = iso(at);
+  return tx(() => {
+    db().prepare('INSERT INTO workday (id, work_date, open_at) VALUES (?, ?, ?) ON CONFLICT (work_date) DO NOTHING')
+      .run(uuid(), workDate, ts);
+    return db().prepare('SELECT * FROM workday WHERE work_date = ?').get(workDate);
+  });
+}
+
+// 解除当日引用（§9.3-4 / FR-B4）
+function deleteWorkLog(workLogId, at = new Date()) {
+  const ts = iso(at);
+  return tx(() => {
+    const log = db().prepare('SELECT * FROM work_log WHERE id = ?').get(workLogId);
+    if (!log) fail('WORKLOG_NOT_FOUND');
+    db().prepare('DELETE FROM work_log WHERE id = ?').run(workLogId);
+
+    // §9.3-4：仅当天已无其它引用时，才连带删除当天开启的未配对段
+    const remaining = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE task_id = ? AND work_date = ?')
+      .get(log.task_id, log.work_date).n;
+    let sessionDeleted = false;
+    const open = openSession(log.task_id);
+    if (remaining === 0 && open && localDateStr(open.start_at) === log.work_date) {
+      db().prepare('DELETE FROM session WHERE id = ?').run(open.id);
+      sessionDeleted = true;
+    }
+    // I1 守护：doing 不能在没有未配对段的状态下存在
+    const task = byId(log.task_id);
+    if (task && task.status === 'doing' && !openSession(task.id)) {
+      touch(task.id, 'todo', ts);
+      history(task.id, 'doing', 'todo', 'edit', ts);
+    }
+    return { workLogId, sessionDeleted, task: byId(log.task_id) };
+  });
+}
+
+function shapeTask(row, extra = {}) {
+  const open = row.id ? openSession(row.id) : null;
+  const done = row.id ? lastClosed(row.id) : null;
+  const msg = row.id ? primaryMessage(row.id) : null;
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    note: row.note,
+    source: row.source,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    startedAt: open ? open.start_at : (done ? done.end_at : null),
+    finishedAt: done ? done.end_at : null,
+    openSession: open ? { id: open.id, startAt: open.start_at } : null,
+    favoriteCleared: Boolean(row.favorite_cleared),
+    favorLater: Boolean(row.favor_later),
+    workLogId: row.work_log_id || null,
+    workDate: row.work_date || null,
+    primaryMessage: msg ? {
+      id: msg.id,
+      openMessageId: msg.open_message_id,
+      openConversationId: msg.open_conversation_id,
+      groupTitle: msg.group_title,
+      senderName: msg.sender_name,
+      msgTime: msg.msg_time,
+      text: msg.snapshot_text,
+      keyword: msg.keyword_override || msg.jump_keyword || null,
+      sourceValid: Boolean(msg.source_valid),
+    } : null,
+    ...extra,
+  };
+}
+
+// 今日视图（FR-B6）：已排入项 ∪ 延续项；延续项不新建 work_log 行，也不重复开段
+function board({ today = localDateStr(new Date()) } = {}) {
+  return tx(() => {
+    const items = db().prepare(
+      `SELECT wl.id AS work_log_id, wl.work_date, t.*
+         FROM work_log wl JOIN task t ON t.id = wl.task_id
+        WHERE wl.work_date = ?
+        ORDER BY t.updated_at DESC`
+    ).all(today);
+    const wd = db().prepare('SELECT * FROM workday WHERE work_date = ?').get(today) || null;
+    const counts = db().prepare('SELECT status, COUNT(*) AS n FROM task GROUP BY status').all();
+    let carried = [];
+    if (wd) {
+      carried = db().prepare(
+        `SELECT t.*, s.start_at AS open_start_at, s.id AS open_session_id
+           FROM session s JOIN task t ON t.id = s.task_id
+          WHERE s.end_at IS NULL AND substr(s.start_at, 1, 10) != ?
+          ORDER BY s.start_at ASC`
+      ).all(today);
+    }
+    return {
+      today,
+      hasWorkday: Boolean(wd),
+      items: items.map((r) => shapeTask(r)),
+      carried: carried.map((r) => shapeTask(r, { carriedFrom: localDateStr(r.open_start_at), startedAt: r.open_start_at })),
+      counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
+    };
+  });
+}
+
+const safeJson = (v) => { try { return v ? JSON.parse(v) : []; } catch { return []; } };
+
+function detail(taskId) {
+  const task = byId(taskId);
+  if (!task) fail('TASK_NOT_FOUND');
+  return tx(() => {
+    const sessions = db().prepare('SELECT * FROM session WHERE task_id = ? ORDER BY start_at DESC').all(taskId);
+    const messages = db().prepare(
+      `SELECT tm.role, tm.is_primary, tm.keyword_override, cm.*
+         FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
+        WHERE tm.task_id = ? ORDER BY tm.is_primary DESC, tm.added_at DESC`
+    ).all(taskId);
+    const hist = db().prepare('SELECT * FROM status_history WHERE task_id = ? ORDER BY at DESC').all(taskId);
+    const logs = db().prepare('SELECT * FROM work_log WHERE task_id = ? ORDER BY work_date DESC').all(taskId);
+    return {
+      ...shapeTask(task),
+      sessions: sessions.map((s) => ({
+        id: s.id, startAt: s.start_at, endAt: s.end_at,
+        open: !s.end_at, zeroLength: Boolean(s.zero_length),
+      })),
+      messages: messages.map((m) => ({
+        id: m.id, openMessageId: m.open_message_id, openConversationId: m.open_conversation_id,
+        groupTitle: m.group_title, senderName: m.sender_name, msgTime: m.msg_time, msgType: m.msg_type,
+        text: m.snapshot_text, media: safeJson(m.snapshot_media),
+        keyword: m.keyword_override || m.jump_keyword || null,
+        primary: Boolean(m.is_primary), sourceValid: Boolean(m.source_valid), role: m.role,
+      })),
+      history: hist.map((h) => ({ from: h.from_status, to: h.to_status, reason: h.reason, at: h.at })),
+      workLogs: logs.map((l) => ({ id: l.id, workDate: l.work_date, createdAt: l.created_at })),
+    };
+  });
+}
+
+module.exports = {
+  STATES, createTask, setTitle, setStatus, enterWorkday, complete, hold,
+  deleteWorkLog, openWorkday, board, detail, openSession, byId, primaryMessage,
+};

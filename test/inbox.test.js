@@ -1,0 +1,133 @@
+'use strict';
+process.env.USER_TZ = process.env.USER_TZ || 'UTC';
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dwq-inbox-'));
+process.env.DATA_DIR = tmp;
+
+const dbm = require('../src/db');
+const inbox = require('../src/inbox');
+const sm = require('../src/state-machine');
+dbm.migrate();
+
+const FAV = (mid, cid, text) => ({ openMessageId: mid, openConversationId: cid, tagCode: 'assetCateTagUntagged', createTime: '2026-12-15 17:21:10' });
+const MSG = (mid, cid, text, extra = {}) => ({
+  openMessageId: mid, openConversationId: cid, senderName: '成员丙', msgTime: '2026-12-15T17:21:10.000Z',
+  msgType: 'text', text, media: extra.media || [], groupTitle: extra.groupTitle || 'demo-tool',
+});
+const P = { complete: true, hasMore: false, stopReason: 'source_complete', failures: [] };
+
+test('摄入 → 队列（读取链路与快照）', () => {
+  const mid = 'msgAAA==';
+  const cid = 'cidAAA==';
+  const res = inbox.ingestBundle({
+    favorites: [FAV(mid, cid)], messages: [MSG(mid, cid, '@成员甲(成员甲) 下周用demo-tool同步tasks列表@成员乙(成员乙)')],
+    conversations: [{ openConversationId: cid, title: 'demo-tool', corpId: 'demoOrg' }],
+    paging: P, full: true, bundleId: 'b1',
+  });
+  assert.equal(res.read, 1);
+  assert.equal(res.incomplete, false);
+  const q = inbox.queue();
+  assert.equal(q.length, 1);
+  assert.equal(q[0].openMessageId, mid);
+  assert.equal(q[0].groupTitle, 'demo-tool', '群名从 conversations 补齐');
+  assert.equal(q[0].senderName, '成员丙');
+  assert.ok(q[0].keyword && q[0].keyword.includes('demo-tool'), '入库即生成定位词');
+  assert.ok(q[0].suggestion, '预填标题建议');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM conversation_map').get().n, 1);
+});
+
+test('转任务 · 默认需要取消收藏（FR-D11）', () => {
+  const out = inbox.convert({ openMessageId: 'msgAAA==', enterToday: false });
+  assert.equal(out.task.status, 'todo');
+  assert.equal(out.needsFavoriteCancel, true);
+  assert.ok(out.task.title.length > 0);
+  const d = out.detail;
+  assert.equal(d.messages.length, 1);
+  assert.equal(d.messages[0].primary, true, '首条关联自动置主（§9.3-6）');
+  // 已转任务的条目退出队列（差集基于 task_message，不靠单值水位）
+  assert.equal(inbox.queue().length, 0);
+});
+
+test('反选保留收藏时不触发取消（FR-D15）', () => {
+  inbox.ingestBundle({
+    favorites: [FAV('msgBBB==', 'cidAAA==')], messages: [MSG('msgBBB==', 'cidAAA==', '另一个待办事项 需要跟进')],
+    paging: P, full: true, bundleId: 'b2',
+  });
+  const out = inbox.convert({ openMessageId: 'msgBBB==', keepFavorite: true });
+  assert.equal(out.needsFavoriteCancel, false);
+  assert.equal(sm.detail(out.task.id).favorLater, true);
+});
+
+test('同一条消息可派生第二个任务（§3.2 多任务共用）', () => {
+  const before = inbox.queue().length;
+  const t2 = sm.createTask({ title: '由同一收藏再建的任务', source: 'manual' });
+  const cid = dbm.db().prepare('SELECT id FROM chat_message WHERE open_message_id = ?').get('msgAAA==').id;
+  dbm.db().prepare('INSERT INTO task_message (task_id, message_id, role, is_primary, added_at) VALUES (?, ?, ?, 1, ?)')
+    .run(t2.id, cid, 'source', new Date().toISOString());
+  assert.equal(sm.detail(t2.id).messages[0].openMessageId, 'msgAAA==', '共用同一条快照，不复制内容');
+  assert.equal(inbox.queue().length, before);
+});
+
+test('取消收藏标记（markFavoriteCleared 写 favorite_cleared）', () => {
+  const task = sm.createTask({ title: '将被清理收藏', source: 'favorite' });
+  const cm = dbm.db().prepare('SELECT id FROM chat_message WHERE open_message_id = ?').get('msgAAA==').id;
+  dbm.db().prepare('INSERT INTO task_message (task_id, message_id, role, is_primary, added_at) VALUES (?, ?, ?, 0, ?)')
+    .run(task.id, cm, 'context', new Date().toISOString());
+  const r = inbox.markFavoriteCleared('msgAAA==', true, new Date(), task.id);
+  assert.equal(r.ok, true);
+  assert.equal(r.updated, 1, '只更新指定任务，不误伤共用同一条消息的其它任务');
+  assert.equal(sm.detail(task.id).favoriteCleared, true);
+
+});
+
+test('忽略条目（FR-D4）', () => {
+  inbox.ingestBundle({
+    favorites: [FAV('msgCCC==', 'cidCCC==')], messages: [MSG('msgCCC==', 'cidCCC==', '这条不需要记')],
+    paging: P, full: true, bundleId: 'b3',
+  });
+  assert.equal(inbox.queue().some((x) => x.openMessageId === 'msgCCC=='), true);
+  inbox.ignore('msgCCC==');
+  assert.equal(inbox.queue().some((x) => x.openMessageId === 'msgCCC=='), false);
+});
+
+test('§10.4.2 · 分页不完整时不得推断"消失"', () => {
+  const mk = (mid, text) => ({
+    favorites: [{ openMessageId: mid, openConversationId: 'cidEEE==', tagCode: 'assetCateTagUntagged' }],
+    messages: [{ openMessageId: mid, openConversationId: 'cidEEE==', text, senderName: '成员乙', msgTime: '2026-12-21T09:00:00.000Z' }],
+  });
+  const dropQ = (mid) => dbm.db().prepare('SELECT dropped_at FROM favorite_seen WHERE open_message_id = ?').get(mid).dropped_at;
+
+  inbox.ingestBundle({ ...mk('msgEEE==', '先出现的一条'), paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'e1' });
+  assert.equal(dropQ('msgEEE=='), null, '本批内出现，不该被标 dropped');
+
+  // 后续批次少了它，但 complete=false（分页截断）→ 必须跳过推断
+  inbox.ingestBundle({ ...mk('msgFFF==', '另一条'), paging: { complete: false, hasMore: true, stopReason: 'page_limit', failures: [] }, full: true, bundleId: 'e2' });
+  assert.equal(dropQ('msgEEE=='), null, 'complete=false ⇒ 跳过 dropped 推断');
+
+  // 全量且完整 → 才允许推断消失
+  const res = inbox.ingestBundle({ ...mk('msgFFF==', '另一条'), paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'e3' });
+  assert.ok(res.dropped >= 1, `应推断出消失条目，got ${res.dropped}`);
+  assert.notEqual(dropQ('msgEEE=='), null);
+});
+
+test('重复摄入同一 bundle 无副作用（幂等）', () => {
+  const warm = {
+    favorites: [{ openMessageId: 'msgDDD==', openConversationId: 'cidDDD==', tagCode: 'assetCateTagUntagged' }],
+    messages: [{ openMessageId: 'msgDDD==', openConversationId: 'cidDDD==', text: '新出现的一条', senderName: '成员乙', msgTime: '2026-12-21T09:00:00.000Z' }],
+  };
+  inbox.ingestBundle({ ...warm, paging: P, full: true, bundleId: 'd1' });
+  const before = dbm.db().prepare('SELECT COUNT(*) n FROM chat_message').get().n;
+  inbox.ingestBundle({
+    favorites: [{ openMessageId: 'msgDDD==', openConversationId: 'cidDDD==', tagCode: 'assetCateTagUntagged' }],
+    messages: [{ openMessageId: 'msgDDD==', openConversationId: 'cidDDD==', text: '新出现的一条', senderName: '成员乙', msgTime: '2026-12-21T09:00:00.000Z' }],
+    paging: P, full: true, bundleId: 'b5',
+  });
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM chat_message').get().n, before);
+});
+
+test('teardown', () => { dbm.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });

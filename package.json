@@ -1,0 +1,22 @@
+{
+  "name": "daily-work",
+  "version": "0.2.8",
+  "private": true,
+  "description": "日常工作记录 · 本地服务（需求设计文档 v3.7 / M1）",
+  "type": "commonjs",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node src/migrate.js",
+    "doctor": "node src/doctor.js",
+    "test": "node --test",
+    "smoke": "node scripts/e2e-smoke.js",
+    "backup": "node scripts/backup.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
