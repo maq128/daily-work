@@ -45,6 +45,17 @@ function listFiles(root, base = root) {
   return out;
 }
 
+function copyTree(source, target, { skipHidden = false } = {}) {
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    if (skipHidden && entry.name.startsWith('.')) continue;
+    const from = path.join(source, entry.name);
+    const to = path.join(target, entry.name);
+    if (entry.isDirectory()) copyTree(from, to, { skipHidden });
+    else if (entry.isFile()) fs.copyFileSync(from, to);
+  }
+}
+
 function verifyDatabase(file) {
   let handle;
   try {
@@ -77,7 +88,7 @@ try {
   handle.exec(`VACUUM INTO '${dbTarget.replace(/'/g, "''")}'`);
 
   if (fs.existsSync(cfg.mediaDir)) {
-    fs.cpSync(cfg.mediaDir, path.join(stagingDir, 'media'), { recursive: true, force: true });
+    copyTree(cfg.mediaDir, path.join(stagingDir, 'media'), { skipHidden: true });
   }
   const mediaFiles = listFiles(path.join(stagingDir, 'media')).map((rel) => {
     const file = path.join(stagingDir, 'media', rel);

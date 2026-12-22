@@ -44,6 +44,17 @@ function verifyDatabase(file) {
   } finally { handle.close(); }
 }
 
+function copyTree(source, target, { skipHidden = false } = {}) {
+  fs.mkdirSync(target, { recursive: true });
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    if (skipHidden && entry.name.startsWith('.')) continue;
+    const from = path.join(source, entry.name);
+    const to = path.join(target, entry.name);
+    if (entry.isDirectory()) copyTree(from, to, { skipHidden });
+    else if (entry.isFile()) fs.copyFileSync(from, to);
+  }
+}
+
 let code = 0;
 try {
   const source = path.resolve(from);
@@ -71,7 +82,7 @@ try {
   }
   fs.mkdirSync(path.join(target, 'media'), { recursive: true });
   fs.copyFileSync(sourceDb, path.join(target, 'worklog.db'));
-  fs.cpSync(path.join(source, manifest.media.path), path.join(target, 'media'), { recursive: true, force: true });
+  copyTree(path.join(source, manifest.media.path), path.join(target, 'media'), { skipHidden: true });
   if (!verifyDatabase(path.join(target, 'worklog.db'))) throw new Error('恢复后的数据库完整性校验失败');
   console.log(`restore ok → ${target}`);
   console.log('database   → worklog.db, integrity=ok');

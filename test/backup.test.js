@@ -21,6 +21,7 @@ test('数据库与媒体成套备份，并可在新目录完整恢复', () => {
   dbm.close();
   fs.mkdirSync(path.join(dataDir, 'media', 'nested'), { recursive: true });
   fs.writeFileSync(path.join(dataDir, 'media', 'nested', 'snapshot.bin'), Buffer.from([0, 1, 2, 3, 255]));
+  fs.writeFileSync(path.join(dataDir, 'media', '.dwq-write-probe-test.tmp'), 'ok');
 
   const backup = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'backup.js')], {
     cwd: ROOT, encoding: 'utf8', env: process.env,
@@ -33,6 +34,7 @@ test('数据库与媒体成套备份，并可在新目录完整恢复', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(artifact, 'manifest.json'), 'utf8'));
   assert.equal(manifest.format, 'dwq-backup/1');
   assert.equal(manifest.media.files.length, 1);
+  assert.equal(fs.existsSync(path.join(artifact, 'media', '.dwq-write-probe-test.tmp')), false);
   assert.equal(fs.readFileSync(path.join(artifact, 'media', 'nested', 'snapshot.bin')).at(-1), 255);
 
   const restore = spawnSync(process.execPath, [
