@@ -202,14 +202,18 @@ export default function App() {
     return Boolean(updated);
   };
 
-  const attachMessage = async (taskId: string, messageId: string) => {
-    const updated = await runAction(`attach:${taskId}`, async () => {
-      const next = await api.addTaskMessage(taskId, messageId);
-      setDetail(next);
+  const attachMessage = async (messageId: string) => {
+    const taskId = detail?.id;
+    if (!taskId) return;
+    const result = await runAction(`attach:${taskId}:${messageId}`, async () => {
+      const attached = await api.addTaskMessage(taskId, messageId, false, true);
+      setDetail(attached.detail);
       await Promise.all([loadOverview(), loadTasks()]);
-      return next;
+      return attached;
     });
-    return Boolean(updated);
+    if (result?.favoriteCancel?.attempted && !result.favoriteCancel.ok) {
+      setError(`消息已关联到当前任务，但取消钉钉收藏失败（${result.favoriteCancel.code || '未知原因'}）。可稍后在钉钉中手动取消收藏。`);
+    }
   };
 
   const convertQueueItem = async (payload: {
@@ -437,6 +441,7 @@ export default function App() {
           filter={filter}
           queue={board?.queue ?? []}
           queueCount={board?.queueCount ?? 0}
+          currentTaskId={detail?.id ?? null}
           loading={loadingTasks}
           actionBusy={actionBusy}
           hasWorkday={Boolean(board?.hasWorkday)}
@@ -448,6 +453,7 @@ export default function App() {
           onEnterToday={(id) => void enterToday(id)}
           onConvert={(payload) => convertQueueItem(payload)}
           onIgnore={(id) => void ignoreQueueItem(id)}
+          onAttachToCurrentTask={(openMessageId) => void attachMessage(openMessageId)}
           onCreateManual={createManualTask}
         />
         <div
@@ -468,10 +474,8 @@ export default function App() {
             actionBusy={actionBusy}
             hasWorkday={Boolean(board?.hasWorkday)}
             enteredToday={detailEnteredToday}
-            linkableMessages={board?.queue ?? []}
             onUpdateTask={updateTask}
             onUpdateMessage={updateTaskMessage}
-            onAttachMessage={attachMessage}
             onEnterToday={(id) => void enterToday(id)}
           />
         </div>

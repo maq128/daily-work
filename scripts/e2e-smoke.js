@@ -15,6 +15,7 @@ process.env.DWQ_DWS_BIN = stub.bin;
 process.env.STUB_FAVORITES = favoritesPayload();
 
 const dbm = require('../src/db');
+const inbox = require('../src/inbox');
 const { app, start } = require('../src/server');
 const driver = require('../src/driver');
 
@@ -93,6 +94,27 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
   assert.equal(manual.json.task.source, 'manual');
   assert.equal((await get('/api/tasks/' + manual.json.task.id)).messages.length, 0);
   ok('手动纯文本任务（0..N 下界为 0）');
+
+  inbox.ingestBundle({
+    favorites: [{ openMessageId: 'msgAttach==', openConversationId: 'cidAttach==', tagCode: 'assetCateTagUntagged' }],
+    messages: [{
+      openMessageId: 'msgAttach==', openConversationId: 'cidAttach==', senderName: '成员丙',
+      msgTime: '2026-12-20T09:00:00.000Z', msgType: 'text', text: 'stub attach target',
+    }],
+    conversations: [{ openConversationId: 'cidAttach==', title: 'demo-tool', corpId: 'demoOrg' }],
+    paging: { complete: true, hasMore: false, stopReason: 'source_complete', failures: [] },
+    full: true, bundleId: 'attach-smoke',
+  });
+  const attached = await send('/api/tasks/' + manual.json.task.id + '/messages', {
+    messageId: 'msgAttach==', role: 'context', primary: false, cancelFavorite: true,
+  });
+  assert.equal(attached.status, 200, JSON.stringify(attached.json));
+  assert.equal(attached.json.favoriteCancel.attempted, true);
+  assert.equal(attached.json.favoriteCancel.ok, true);
+  assert.equal(attached.json.detail.messages.length, 1);
+  assert.equal(attached.json.detail.favoriteCleared, true);
+  assert.equal((await get('/api/board')).queue.some((item) => item.openMessageId === 'msgAttach=='), false);
+  ok('attach → 追加关联 + 取消收藏');
 
   const pref = await send('/api/prefs', { splitter: { v: 0.42, h: 0.66 }, a_tab: 'todo' }, 'PUT');
   assert.equal(pref.json.ok, true);

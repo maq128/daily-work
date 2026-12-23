@@ -3,7 +3,7 @@ import { copyText, navigateExternalWindow, prepareExternalWindow } from './clipb
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
-import type { MessageSnapshot, QueueItem, TaskDetail, TaskStatus } from './types';
+import type { MessageSnapshot, TaskDetail, TaskStatus } from './types';
 
 interface Props {
   task: TaskDetail | null;
@@ -11,14 +11,12 @@ interface Props {
   actionBusy: string | null;
   hasWorkday: boolean;
   enteredToday: boolean;
-  linkableMessages: QueueItem[];
   onUpdateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => Promise<boolean>;
   onUpdateMessage: (
     taskId: string,
     messageId: string,
     payload: { primary?: boolean },
   ) => Promise<boolean>;
-  onAttachMessage: (taskId: string, messageId: string) => Promise<boolean>;
   onEnterToday: (id: string) => void;
 }
 
@@ -107,16 +105,13 @@ export function TaskDetailPanel({
   actionBusy,
   hasWorkday,
   enteredToday,
-  linkableMessages,
   onUpdateTask,
   onUpdateMessage,
-  onAttachMessage,
   onEnterToday,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState('');
   const [noteDraft, setNoteDraft] = useState('');
   const [statusDraft, setStatusDraft] = useState<TaskStatus>('todo');
-  const [attachMessageId, setAttachMessageId] = useState('');
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const [handoffHint, setHandoffHint] = useState<string | null>(null);
   const [manualKeyword, setManualKeyword] = useState<string | null>(null);
@@ -128,7 +123,6 @@ export function TaskDetailPanel({
     setPreviewImage(null);
     setHandoffHint(null);
     setManualKeyword(null);
-    setAttachMessageId('');
     if (task) {
       setTitleDraft(task.title);
       setNoteDraft(task.note ?? '');
@@ -305,32 +299,6 @@ export function TaskDetailPanel({
               <h3>聊天记录快照</h3>
               <span>{task.messages.length} 条</span>
             </div>
-            {linkableMessages.length > 0 && (
-              <div className="attach-message-box">
-                <select
-                  aria-label="选择要关联的收藏消息"
-                  value={attachMessageId}
-                  onChange={(event) => setAttachMessageId(event.target.value)}
-                >
-                  <option value="">选择待归类收藏…</option>
-                  {linkableMessages.map((item) => (
-                    <option key={item.openMessageId} value={item.openMessageId}>
-                      {item.groupTitle || '未知群聊'} · {item.suggestion || item.text || '无文本'}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="mini-action"
-                  disabled={!attachMessageId || actionBusy === `attach:${task.id}`}
-                  onClick={() => {
-                    void onAttachMessage(task.id, attachMessageId).then((ok) => { if (ok) setAttachMessageId(''); });
-                  }}
-                >
-                  {actionBusy === `attach:${task.id}` ? '关联中…' : '关联到任务'}
-                </button>
-              </div>
-            )}
             {task.messages.length === 0 ? (
               <p className="note-text empty">该任务尚未关联聊天消息。</p>
             ) : (

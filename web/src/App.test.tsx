@@ -247,7 +247,7 @@ function installFetch(state: MockState) {
       };
       state.board.queue = state.board.queue.filter((entry) => entry.openMessageId !== payload.messageId);
       state.board.queueCount = state.board.queue.length;
-      return reply(state.detail);
+      return reply({ detail: state.detail, favoriteCancel: { attempted: true, ok: true } });
     }
     const messageMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/messages\/([^/]+)$/);
     if (messageMatch && method === 'PATCH') {
@@ -639,21 +639,29 @@ describe('M2 三面板交互', () => {
     expect(state.calls.find((call) => call.url.includes('/messages/msg-2%3D%3D'))?.body).toEqual({ primary: true });
   });
 
-  it('把待归类收藏关联到已有任务', async () => {
+  it('从待归类卡片把收藏关联到当前任务', async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
+    const disabledAttach = within(taskPanel).getByRole('button', { name: '关联到当前任务' });
+    expect(disabledAttach).toBeDisabled();
+    expect(within(disabledAttach.parentElement!).getAllByRole('button').map((button) => button.textContent))
+      .toEqual(['转为任务', '关联到当前任务', '忽略']);
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
     await findDetailTitle('任务一');
     const detail = screen.getByLabelText('任务详情');
-    await user.selectOptions(within(detail).getByLabelText('选择要关联的收藏消息'), 'msg-q==');
-    await user.click(within(detail).getByRole('button', { name: '关联到任务' }));
+    expect(within(detail).queryByLabelText('选择要关联的收藏消息')).not.toBeInTheDocument();
+    const attachButton = within(taskPanel).getByRole('button', { name: '关联到当前任务' });
+    expect(attachButton).toBeEnabled();
+    await user.click(attachButton);
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'POST' && call.url === '/api/tasks/t1/messages'
     ))).toBe(true));
     const attach = state.calls.find((call) => call.method === 'POST' && call.url === '/api/tasks/t1/messages');
-    expect(attach?.body).toEqual({ messageId: 'msg-q==', role: 'context', primary: false });
+    expect(attach?.body).toEqual({ messageId: 'msg-q==', role: 'context', primary: false, cancelFavorite: true });
     expect(await within(detail).findByText('请把这条消息转成任务')).toBeInTheDocument();
+    await waitFor(() => expect(within(taskPanel).queryByRole('button', { name: '关联到当前任务' })).not.toBeInTheDocument());
+    expect(within(taskPanel).queryByText('请把这条消息转成任务')).not.toBeInTheDocument();
   });
 });

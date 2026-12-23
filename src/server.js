@@ -185,7 +185,27 @@ app.post('/api/queue/refresh', wrapAsync(async (req, res) => {
 }));
 
 // ---------- 回跳 ----------
-app.post('/api/tasks/:taskId/messages', wrap((req, res) => res.json(inbox.addTaskMessage(req.params.taskId, req.body || {}))));
+app.post('/api/tasks/:taskId/messages', wrapAsync(async (req, res) => {
+  const body = req.body || {};
+  const detail = inbox.addTaskMessage(req.params.taskId, body);
+  let favoriteCancel = { attempted: false };
+  if (body.cancelFavorite === true && body.messageId) {
+    const attached = detail.messages.find((message) => (
+      message.id === body.messageId || message.openMessageId === body.messageId
+    ));
+    const result = attached
+      ? await collector.cancelFavorite({
+        openMessageId: attached.openMessageId,
+        openConversationId: attached.openConversationId,
+      })
+      : { ok: false, code: 'MESSAGE_NOT_FOUND' };
+    if (result.ok && attached) {
+      inbox.markFavoriteCleared(attached.openMessageId, true, new Date(), req.params.taskId);
+    }
+    favoriteCancel = { attempted: true, ok: result.ok, code: result.code || null };
+  }
+  return res.json({ detail: sm.detail(req.params.taskId), favoriteCancel });
+}));
 app.patch('/api/tasks/:taskId/messages/:messageId', wrap((req, res) => res.json(inbox.updateTaskMessage(req.params.taskId, req.params.messageId, req.body || {}))));
 
 // 短时效入群链接，服务端换取、只在需要时生成（§11.2）

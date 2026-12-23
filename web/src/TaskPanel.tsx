@@ -12,6 +12,7 @@ interface Props {
   filter: string;
   queue: QueueItem[];
   queueCount: number;
+  currentTaskId: string | null;
   loading: boolean;
   actionBusy: string | null;
   hasWorkday: boolean;
@@ -28,6 +29,7 @@ interface Props {
     keepFavorite?: boolean;
   }) => Promise<string | null>;
   onIgnore: (id: string) => void;
+  onAttachToCurrentTask: (openMessageId: string) => void;
   onCreateManual: (payload: { title: string; note?: string | null; enterToday?: boolean }) => Promise<string | null>;
 }
 
@@ -40,6 +42,7 @@ export function TaskPanel({
   filter,
   queue,
   queueCount,
+  currentTaskId,
   loading,
   actionBusy,
   hasWorkday,
@@ -51,6 +54,7 @@ export function TaskPanel({
   onEnterToday,
   onConvert,
   onIgnore,
+  onAttachToCurrentTask,
   onCreateManual,
 }: Props) {
   const [convertingId, setConvertingId] = useState<string | null>(null);
@@ -308,6 +312,17 @@ export function TaskPanel({
                   <div className="queue-actions">
                     <button type="button" className="mini-action primary" onClick={() => openConvert(item)}>
                       转为任务
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-action"
+                      disabled={!currentTaskId || actionBusy === `attach:${currentTaskId}:${item.openMessageId}`}
+                      title={!currentTaskId ? '请先在任务列表或工作日中选择任务' : '关联到当前详情中的任务'}
+                      onClick={() => onAttachToCurrentTask(item.openMessageId)}
+                    >
+                      {currentTaskId && actionBusy === `attach:${currentTaskId}:${item.openMessageId}`
+                        ? '关联中…'
+                        : '关联到当前任务'}
                     </button>
                     <button
                       type="button"
