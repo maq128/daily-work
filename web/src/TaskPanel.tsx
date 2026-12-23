@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime } from './format';
 import type { QueueItem, TaskStatus, TaskSummary } from './types';
+import { useMessageHandoff } from './useMessageHandoff';
 
 interface Props {
   activeStatus: TaskStatus;
@@ -32,6 +33,34 @@ interface Props {
   onAttachToCurrentTask: (openMessageId: string) => void;
   onCreateManual: (payload: { title: string; note?: string | null; enterToday?: boolean }) => Promise<string | null>;
   onDeleteTask: (id: string, confirmTitle: string) => Promise<boolean>;
+}
+
+function CompactMessageCard({
+  message,
+  fallbackText,
+  className = '',
+  children,
+}: {
+  message: Pick<QueueItem, 'senderName' | 'groupTitle' | 'msgTime' | 'text'>;
+  fallbackText?: string;
+  className?: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={`compact-message-card ${className}`}>
+      <div className="compact-message-meta">
+        <div>
+          <strong>{message.senderName || '未知发送人'}</strong>
+          <span>{message.groupTitle || '未知群聊'}</span>
+        </div>
+        {message.msgTime && (
+          <time dateTime={message.msgTime}>{formatDateTime(message.msgTime)}</time>
+        )}
+      </div>
+      <p className="compact-message-text">{message.text || fallbackText || '该消息没有文本快照。'}</p>
+      {children}
+    </div>
+  );
 }
 
 export function TaskPanel({
@@ -71,6 +100,7 @@ export function TaskPanel({
   const [deleteTarget, setDeleteTarget] = useState<TaskSummary | null>(null);
   const [deleteConfirmTitle, setDeleteConfirmTitle] = useState('');
   const deleteConfirmRef = useRef<HTMLInputElement>(null);
+  const { handoffHint, manualKeyword, handoffMessage } = useMessageHandoff();
 
   useEffect(() => {
     if (manualOpen) manualTitleRef.current?.focus();
@@ -264,18 +294,7 @@ export function TaskPanel({
               </div>
               {task.note && <p className="task-note">{task.note}</p>}
               {task.cardMessage && (
-                <div className="task-snapshot">
-                  <div className="task-snapshot-meta">
-                    <div>
-                      <strong>{task.cardMessage.senderName || '未知发送人'}</strong>
-                      <span>{task.cardMessage.groupTitle || '未知群聊'}</span>
-                    </div>
-                    {task.cardMessage.msgTime && (
-                      <time dateTime={task.cardMessage.msgTime}>{formatDateTime(task.cardMessage.msgTime)}</time>
-                    )}
-                  </div>
-                  <p className="task-snapshot-text">{task.cardMessage.text || '该消息没有文本快照。'}</p>
-                </div>
+                <CompactMessageCard message={task.cardMessage} />
               )}
             </button>
             <div className="task-card-actions">
@@ -313,13 +332,12 @@ export function TaskPanel({
         ) : (
           <div className="queue-items">
             {queue.slice(0, 5).map((item) => (
-              <article key={item.openMessageId} className="queue-item">
-                <div className="queue-item-top">
-                  <span>{item.groupTitle || '未知群聊'}</span>
-                  <span>{item.senderName || '未知发送人'}</span>
-                </div>
-                <p>{item.suggestion || item.text || '无可搜索文本的消息'}</p>
-                {item.keyword && <code>{item.keyword}</code>}
+              <CompactMessageCard
+                key={item.openMessageId}
+                message={item}
+                fallbackText={item.suggestion || '无可搜索文本的消息'}
+                className="queue-item"
+              >
                 {convertingId === item.openMessageId ? (
                   <div className="convert-form">
                     <label>
@@ -380,6 +398,13 @@ export function TaskPanel({
                     <button
                       type="button"
                       className="mini-action"
+                      onClick={() => void handoffMessage({ openMessageId: item.openMessageId, keyword: item.keyword })}
+                    >
+                      回原群
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-action"
                       disabled={actionBusy === `ignore:${item.openMessageId}`}
                       onClick={() => onIgnore(item.openMessageId)}
                     >
@@ -387,10 +412,23 @@ export function TaskPanel({
                     </button>
                   </div>
                 )}
-              </article>
+              </CompactMessageCard>
             ))}
             {queueCount > 5 && <p className="queue-more">另有 {queueCount - 5} 条待处理</p>}
           </div>
+        )}
+        {handoffHint && <p className="copy-hint handoff-hint" role="status">{handoffHint}</p>}
+        {manualKeyword && (
+          <label className="manual-copy-box handoff-manual-copy">
+            <span>手动复制定位词</span>
+            <input
+              aria-label="手动复制定位词"
+              readOnly
+              value={manualKeyword}
+              onFocus={(event) => event.currentTarget.select()}
+              onClick={(event) => event.currentTarget.select()}
+            />
+          </label>
         )}
       </div>
 

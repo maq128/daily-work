@@ -544,6 +544,49 @@ describe('M2 三面板交互', () => {
     }
   });
 
+  it('待归类卡片使用紧凑格式并在忽略前提供回原群', async () => {
+    const user = userEvent.setup();
+    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const fakePopup = {
+      closed: false,
+      opener: window,
+      document: { title: '', body: { innerHTML: '' } },
+      location: { href: '' },
+      close: vi.fn(),
+    };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => fakePopup as unknown as Window);
+    try {
+      render(<App />);
+      await screen.findByText('任务一');
+      const taskPanel = screen.getByLabelText('任务列表');
+      const queueCard = within(taskPanel).getByText('请把这条消息转成任务').closest<HTMLElement>('.queue-item');
+      expect(queueCard).not.toBeNull();
+      expect(queueCard).toHaveClass('compact-message-card');
+      expect(within(queueCard!).getAllByText('请把这条消息转成任务')).toHaveLength(1);
+      expect(queueCard!.querySelector('code')).toBeNull();
+      const sender = within(queueCard!).getByText('成员乙');
+      const group = within(queueCard!).getByText('示例群');
+      expect(sender.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const metaRow = sender.closest<HTMLElement>('.compact-message-meta');
+      const contentRow = within(queueCard!).getByText('请把这条消息转成任务');
+      expect(metaRow).not.toBeNull();
+      expect(metaRow!.compareDocumentPosition(contentRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(within(queueCard!).getAllByRole('button').map((button) => button.textContent))
+        .toEqual(['转为任务', '关联到当前任务', '回原群', '忽略']);
+      await user.click(within(queueCard!).getByRole('button', { name: '回原群' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例消息'));
+      expect(fakePopup.location.href).toBe('/go/msg-q%3D%3D');
+      expect(await screen.findByRole('status')).toHaveTextContent('定位词已复制');
+    } finally {
+      cancelHandoffClose();
+      openSpy.mockRestore();
+      if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+      else Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    }
+  });
+
   it('点击详情图片在本页浮层预览并可缩放关闭', async () => {
     const user = userEvent.setup();
     state.detail.messages[0].media = [{
@@ -693,14 +736,14 @@ describe('M2 三面板交互', () => {
     expect(note).toHaveClass('task-note');
     expect(statusRow).not.toBeNull();
     expect(statusRow!.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const snapshot = within(taskCard!).getByText('请跟进示例任务').closest<HTMLElement>('.task-snapshot');
+    const snapshot = within(taskCard!).getByText('请跟进示例任务').closest<HTMLElement>('.compact-message-card');
     expect(snapshot).not.toBeNull();
     expect(within(snapshot!).queryByRole('img')).not.toBeInTheDocument();
     expect(within(snapshot!).queryByRole('button')).not.toBeInTheDocument();
     const disabledAttach = within(taskPanel).getByRole('button', { name: '关联到当前任务' });
     expect(disabledAttach).toBeDisabled();
     expect(within(disabledAttach.parentElement!).getAllByRole('button').map((button) => button.textContent))
-      .toEqual(['转为任务', '关联到当前任务', '忽略']);
+      .toEqual(['转为任务', '关联到当前任务', '回原群', '忽略']);
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
     await findDetailTitle('任务一');
     const detail = screen.getByLabelText('任务详情');

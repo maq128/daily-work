@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { copyText, navigateExternalWindow, prepareExternalWindow } from './clipboard';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
 import type { MessageSnapshot, TaskDetail, TaskStatus } from './types';
+import { useMessageHandoff } from './useMessageHandoff';
 
 interface Props {
   task: TaskDetail | null;
@@ -95,14 +95,11 @@ export function TaskDetailPanel({
   const [noteDraft, setNoteDraft] = useState('');
   const [statusDraft, setStatusDraft] = useState<TaskStatus>('todo');
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
-  const [handoffHint, setHandoffHint] = useState<string | null>(null);
-  const [manualKeyword, setManualKeyword] = useState<string | null>(null);
+  const { handoffHint, manualKeyword, handoffMessage } = useMessageHandoff(task?.id);
   const closePreview = useCallback(() => setPreviewImage(null), []);
 
   useEffect(() => {
     setPreviewImage(null);
-    setHandoffHint(null);
-    setManualKeyword(null);
     if (task) {
       setTitleDraft(task.title);
       setNoteDraft(task.note ?? '');
@@ -142,31 +139,6 @@ export function TaskDetailPanel({
     setStatusDraft(next);
     const ok = await onUpdateTask(task.id, { status: next });
     if (!ok) setStatusDraft(task.status);
-  };
-
-  const handleHandoff = async (message: MessageSnapshot) => {
-    const keyword = message.keyword?.trim() || '';
-    if (!keyword) {
-      const opened = navigateExternalWindow(message.openMessageId);
-      setManualKeyword(null);
-      setHandoffHint(opened
-        ? '该消息没有定位词，已在新窗口打开原群入口；交接窗口会自动关闭，进群后可按发送人 + 日期查找。'
-        : '浏览器阻止了新窗口，请允许弹出窗口后重试。');
-      return;
-    }
-    const handoffWindow = prepareExternalWindow();
-    const copied = await copyText(keyword);
-    if (!copied) {
-      try { handoffWindow?.close(); } catch { /* 窗口可能已被浏览器关闭 */ }
-      setManualKeyword(keyword);
-      setHandoffHint('自动复制失败，请手动复制下面的定位词。');
-      return;
-    }
-    setManualKeyword(null);
-    const opened = navigateExternalWindow(message.openMessageId, handoffWindow);
-    setHandoffHint(opened
-      ? '定位词已复制，已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
-      : '定位词已复制，但浏览器阻止了新窗口。请允许弹出窗口后重试。');
   };
 
   if (loading) {
@@ -279,7 +251,7 @@ export function TaskDetailPanel({
                     key={message.id}
                     message={message}
                     onPreview={setPreviewImage}
-                    onHandoff={(selected) => void handleHandoff(selected)}
+                    onHandoff={(selected) => void handoffMessage(selected)}
                   />
                 ))}
               </div>

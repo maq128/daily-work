@@ -699,15 +699,19 @@ button {
 .status-dot.status-done { background: var(--done); box-shadow: 0 0 0 3px rgba(61, 95, 155, 0.12); }
 .status-dot.status-hold { background: var(--hold); box-shadow: 0 0 0 3px rgba(154, 106, 47, 0.13); }
 
-.task-snapshot {
-  margin-top: 8px;
+.compact-message-card {
   padding: 8px 9px;
   border: 1px solid #dfe5ea;
   border-radius: 8px;
   background: #f7f9fa;
+  transition: 120ms ease;
 }
 
-.task-snapshot-meta {
+.task-card .compact-message-card {
+  margin-top: 8px;
+}
+
+.compact-message-meta {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -715,38 +719,38 @@ button {
   min-width: 0;
 }
 
-.task-snapshot-meta > div {
+.compact-message-meta > div {
   min-width: 0;
   display: flex;
   align-items: baseline;
   gap: 7px;
 }
 
-.task-snapshot-meta strong,
-.task-snapshot-meta span,
-.task-snapshot-meta time {
+.compact-message-meta strong,
+.compact-message-meta span,
+.compact-message-meta time {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.task-snapshot-meta strong {
+.compact-message-meta strong {
   color: #4b5966;
   font-size: 10px;
 }
 
-.task-snapshot-meta span {
+.compact-message-meta span {
   color: #7b8792;
   font-size: 9px;
 }
 
-.task-snapshot-meta time {
+.compact-message-meta time {
   flex: 0 0 auto;
   color: #929ba4;
   font-size: 9px;
 }
 
-.task-snapshot-text {
+.compact-message-text {
   margin: 5px 0 0;
   color: #5f6d7a;
   font-size: 11px;
@@ -814,42 +818,19 @@ button {
 }
 
 .queue-items {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
 }
 
 .queue-item {
   min-width: 0;
-  padding: 7px 9px;
-  border: 1px solid #e0e6ea;
-  border-radius: 8px;
-  background: #f7f9fa;
 }
 
-.queue-item-top {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: #77838e;
-  font-size: 9px;
-}
-
-.queue-item p {
-  margin: 4px 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11px;
-}
-
-.queue-item code {
-  display: inline-block;
-  padding: 2px 5px;
-  border-radius: 4px;
-  background: #e9f3f1;
-  color: #23675f;
-  font-size: 9px;
+.queue-item:hover {
+  border-color: #9fbdb8;
+  background: #fbfefd;
+  box-shadow: 0 3px 10px rgba(34, 55, 66, 0.07);
 }
 
 .queue-actions,
