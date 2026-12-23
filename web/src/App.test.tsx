@@ -686,7 +686,17 @@ describe('M2 三面板交互', () => {
     render(<App />);
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
-    expect(within(taskPanel).getByText('卡片备注')).toHaveClass('task-note');
+    const taskCard = within(taskPanel).getByRole('button', { name: /任务一/ }).closest<HTMLElement>('.task-card');
+    expect(taskCard).not.toBeNull();
+    const statusRow = within(taskCard!).getByText(/更新于/).closest<HTMLElement>('.task-status-row');
+    const note = within(taskCard!).getByText('卡片备注');
+    expect(note).toHaveClass('task-note');
+    expect(statusRow).not.toBeNull();
+    expect(statusRow!.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const snapshot = within(taskCard!).getByText('请跟进示例任务').closest<HTMLElement>('.task-snapshot');
+    expect(snapshot).not.toBeNull();
+    expect(within(snapshot!).queryByRole('img')).not.toBeInTheDocument();
+    expect(within(snapshot!).queryByRole('button')).not.toBeInTheDocument();
     const disabledAttach = within(taskPanel).getByRole('button', { name: '关联到当前任务' });
     expect(disabledAttach).toBeDisabled();
     expect(within(disabledAttach.parentElement!).getAllByRole('button').map((button) => button.textContent))

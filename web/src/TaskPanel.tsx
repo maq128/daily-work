@@ -254,15 +254,29 @@ export function TaskPanel({
                 <span className={`status-dot status-${task.status}`} aria-hidden="true" />
                 <strong>{task.title}</strong>
               </div>
-              {task.note && <p className="task-note">{task.note}</p>}
-              {task.status === 'doing' && task.openSession && (
-                <span className="task-running">进行中 · 开始于 {formatDateTime(task.openSession.startAt)}</span>
-              )}
-              {task.cardMessage?.text && <p className="task-snippet">{task.cardMessage.text}</p>}
-              <div className="task-card-foot">
-                <span>{task.cardMessage?.groupTitle || '无关联消息'}</span>
-                <time dateTime={task.updatedAt}>{formatDateTime(task.updatedAt)}</time>
+              <div className="task-status-row">
+                <span className={`task-status-label status-${task.status}`}>
+                  {task.status === 'doing' && task.openSession
+                    ? `进行中 · 开始于 ${formatDateTime(task.openSession.startAt)}`
+                    : STATUS_LABEL[task.status]}
+                </span>
+                <time dateTime={task.updatedAt}>更新于 {formatDateTime(task.updatedAt)}</time>
               </div>
+              {task.note && <p className="task-note">{task.note}</p>}
+              {task.cardMessage && (
+                <div className="task-snapshot">
+                  <div className="task-snapshot-meta">
+                    <div>
+                      <strong>{task.cardMessage.senderName || '未知发送人'}</strong>
+                      <span>{task.cardMessage.groupTitle || '未知群聊'}</span>
+                    </div>
+                    {task.cardMessage.msgTime && (
+                      <time dateTime={task.cardMessage.msgTime}>{formatDateTime(task.cardMessage.msgTime)}</time>
+                    )}
+                  </div>
+                  <p className="task-snapshot-text">{task.cardMessage.text || '该消息没有文本快照。'}</p>
+                </div>
+              )}
             </button>
             <div className="task-card-actions">
               <button

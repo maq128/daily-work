@@ -622,6 +622,17 @@ button {
   width: 100%;
 }
 
+.task-card-actions .mini-action.danger {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.task-card:hover .task-card-actions .mini-action.danger {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .task-card-top {
   display: flex;
   align-items: center;
@@ -638,8 +649,35 @@ button {
   font-weight: 650;
 }
 
-.task-note {
+.task-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   margin: 5px 0 0 15px;
+  color: #76828d;
+  font-size: 10px;
+}
+
+.task-status-row time {
+  flex: 0 0 auto;
+  color: #8a949e;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-status-label.status-doing {
+  color: #1d7569;
+}
+
+.task-note {
+  margin: 6px 0 0 15px;
   color: #52616f;
   font-size: 11px;
   line-height: 1.45;
@@ -661,34 +699,58 @@ button {
 .status-dot.status-done { background: var(--done); box-shadow: 0 0 0 3px rgba(61, 95, 155, 0.12); }
 .status-dot.status-hold { background: var(--hold); box-shadow: 0 0 0 3px rgba(154, 106, 47, 0.13); }
 
-.task-running {
-  display: block;
-  color: #1d7569;
-  font-size: 10px;
-  margin: 5px 0 0 15px;
+.task-snapshot {
+  margin-top: 8px;
+  padding: 8px 9px;
+  border: 1px solid #dfe5ea;
+  border-radius: 8px;
+  background: #f7f9fa;
 }
 
-.task-snippet {
-  margin: 6px 0 0 15px;
-  color: #687582;
-  font-size: 11px;
-  line-height: 1.45;
+.task-snapshot-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.task-snapshot-meta > div {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.task-snapshot-meta strong,
+.task-snapshot-meta span,
+.task-snapshot-meta time {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.task-card-foot {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 7px 0 0 15px;
-  color: #87919c;
+.task-snapshot-meta strong {
+  color: #4b5966;
   font-size: 10px;
 }
 
-.task-card-foot span,
-.task-card-foot time {
+.task-snapshot-meta span {
+  color: #7b8792;
+  font-size: 9px;
+}
+
+.task-snapshot-meta time {
+  flex: 0 0 auto;
+  color: #929ba4;
+  font-size: 9px;
+}
+
+.task-snapshot-text {
+  margin: 5px 0 0;
+  color: #5f6d7a;
+  font-size: 11px;
+  line-height: 1.45;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
