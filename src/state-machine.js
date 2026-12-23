@@ -342,6 +342,44 @@ function listWorkdays() {
 
 const safeJson = (v) => { try { return v ? JSON.parse(v) : []; } catch { return []; } };
 
+function deleteTask(taskId, confirmTitle) {
+  return tx(() => {
+    const task = byId(taskId);
+    if (!task) fail('TASK_NOT_FOUND', '任务不存在');
+    if (String(confirmTitle ?? '') !== task.title) fail('CONFIRM_MISMATCH', '确认标题与任务标题不一致');
+    const messages = db().prepare(
+      `SELECT cm.id, cm.open_message_id, cm.snapshot_media
+         FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
+        WHERE tm.task_id = ?`
+    ).all(taskId);
+    db().prepare('DELETE FROM task WHERE id = ?').run(taskId);
+
+    const deletedMessageIds = [];
+    const candidateMediaKeys = new Set();
+    for (const message of messages) {
+      if (db().prepare('SELECT 1 AS x FROM task_message WHERE message_id = ?').get(message.id)) continue;
+      for (const media of safeJson(message.snapshot_media)) {
+        if (media && typeof media.key === 'string' && media.key) candidateMediaKeys.add(media.key);
+      }
+      db().prepare('DELETE FROM chat_message WHERE id = ?').run(message.id);
+      deletedMessageIds.push(message.open_message_id);
+    }
+
+    const referencedMediaKeys = new Set();
+    for (const row of db().prepare('SELECT snapshot_media FROM chat_message').all()) {
+      for (const media of safeJson(row.snapshot_media)) {
+        if (media && typeof media.key === 'string' && media.key) referencedMediaKeys.add(media.key);
+      }
+    }
+    return {
+      taskId,
+      title: task.title,
+      deletedMessageIds,
+      mediaKeys: Array.from(candidateMediaKeys).filter((key) => !referencedMediaKeys.has(key)),
+    };
+  });
+}
+
 function detail(taskId) {
   const task = byId(taskId);
   if (!task) fail('TASK_NOT_FOUND');
@@ -378,5 +416,5 @@ function detail(taskId) {
 
 module.exports = {
   STATES, createTask, setTitle, setStatus, updateTask, enterWorkday, complete, hold,
-  deleteWorkLog, openWorkday, enrollOpenTasks, board, listTasks, listWorkdays, detail, openSession, byId, cardMessage,
+  deleteWorkLog, deleteTask, openWorkday, enrollOpenTasks, board, listTasks, listWorkdays, detail, openSession, byId, cardMessage,
 };

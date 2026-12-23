@@ -31,6 +31,7 @@ interface Props {
   onIgnore: (id: string) => void;
   onAttachToCurrentTask: (openMessageId: string) => void;
   onCreateManual: (payload: { title: string; note?: string | null; enterToday?: boolean }) => Promise<string | null>;
+  onDeleteTask: (id: string, confirmTitle: string) => Promise<boolean>;
 }
 
 export function TaskPanel({
@@ -56,6 +57,7 @@ export function TaskPanel({
   onIgnore,
   onAttachToCurrentTask,
   onCreateManual,
+  onDeleteTask,
 }: Props) {
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const [convertTitle, setConvertTitle] = useState('');
@@ -66,10 +68,17 @@ export function TaskPanel({
   const [manualNote, setManualNote] = useState('');
   const [manualEnterToday, setManualEnterToday] = useState(true);
   const manualTitleRef = useRef<HTMLInputElement>(null);
+  const [deleteTarget, setDeleteTarget] = useState<TaskSummary | null>(null);
+  const [deleteConfirmTitle, setDeleteConfirmTitle] = useState('');
+  const deleteConfirmRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (manualOpen) manualTitleRef.current?.focus();
   }, [manualOpen]);
+
+  useEffect(() => {
+    if (deleteTarget) deleteConfirmRef.current?.focus();
+  }, [deleteTarget]);
 
   const openConvert = (item: QueueItem) => {
     setConvertingId(item.openMessageId);
@@ -108,6 +117,28 @@ export function TaskPanel({
     if (!manualOpen) setManualEnterToday(true);
     setManualOpen(!manualOpen);
   };
+
+  const openDelete = (task: TaskSummary) => {
+    setDeleteConfirmTitle('');
+    setDeleteTarget(task);
+  };
+
+  const closeDelete = () => {
+    if (deleteTarget && actionBusy === `delete:${deleteTarget.id}`) return;
+    setDeleteTarget(null);
+    setDeleteConfirmTitle('');
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleteConfirmTitle !== deleteTarget.title) return;
+    const deleted = await onDeleteTask(deleteTarget.id, deleteConfirmTitle);
+    if (deleted) {
+      setDeleteTarget(null);
+      setDeleteConfirmTitle('');
+    }
+  };
+
+  const deleting = Boolean(deleteTarget && actionBusy === `delete:${deleteTarget.id}`);
 
   return (
     <section className="panel task-panel" aria-label="任务列表">
@@ -243,6 +274,13 @@ export function TaskPanel({
               >
                 {actionBusy === `enter:${task.id}` ? '排入中…' : enteredTodayIds.has(task.id) ? '已排入今天' : '排入今天'}
               </button>
+              <button
+                type="button"
+                className="mini-action danger"
+                onClick={() => openDelete(task)}
+              >
+                删除
+              </button>
             </div>
           </article>
         ))}
@@ -341,6 +379,50 @@ export function TaskPanel({
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => { if (event.target === event.currentTarget) closeDelete(); }}
+          onKeyDown={(event) => { if (event.key === 'Escape') closeDelete(); }}
+        >
+          <section
+            className="danger-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-task-title"
+            aria-describedby="delete-task-description"
+          >
+            <p className="eyebrow">危险操作</p>
+            <h2 id="delete-task-title">彻底删除任务？</h2>
+            <p id="delete-task-description">
+              将永久删除任务 <strong>{deleteTarget.title}</strong> 及其投入时段、工作日引用、状态历史，以及仅属于该任务的聊天快照和媒体文件。其他任务共用的消息会保留。此操作无法撤销。
+            </p>
+            <label className="danger-confirm-field">
+              <span>输入任务标题以确认</span>
+              <input
+                ref={deleteConfirmRef}
+                value={deleteConfirmTitle}
+                onChange={(event) => setDeleteConfirmTitle(event.target.value)}
+                placeholder={deleteTarget.title}
+              />
+            </label>
+            <div className="danger-dialog-actions">
+              <button
+                type="button"
+                className="mini-action danger-solid"
+                disabled={deleting || deleteConfirmTitle !== deleteTarget.title}
+                onClick={() => void confirmDelete()}
+              >
+                {deleting ? '删除中…' : '永久删除'}
+              </button>
+              <button type="button" className="mini-action" disabled={deleting} onClick={closeDelete}>
+                取消
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </section>
   );
 }

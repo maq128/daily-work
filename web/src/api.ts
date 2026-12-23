@@ -78,6 +78,17 @@ export const api = {
       body: JSON.stringify(payload),
     })
   ),
+  deleteTask: (id: string, confirmTitle: string) => (
+    request<{
+      taskId: string;
+      deletedMessageIds: string[];
+      deletedMediaKeys: string[];
+      mediaCleanupFailures: Array<{ key: string; code: string }>;
+    }>(`/api/tasks/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: JSON.stringify({ confirmTitle }),
+    })
+  ),
   addTaskMessage: (taskId: string, messageId: string, cancelFavorite = false) => (
     request<{
       detail: TaskDetail;

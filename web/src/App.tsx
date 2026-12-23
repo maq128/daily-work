@@ -188,6 +188,22 @@ export default function App() {
     return Boolean(updated);
   };
 
+  const deleteTask = async (id: string, confirmTitle: string) => {
+    const result = await runAction(`delete:${id}`, async () => {
+      const deleted = await api.deleteTask(id, confirmTitle);
+      if (detail?.id === id) {
+        setDetail(null);
+        setFocusTaskId(null);
+      }
+      await Promise.all([loadOverview(), loadTasks()]);
+      return deleted;
+    });
+    if (result?.mediaCleanupFailures?.length) {
+      setError(`任务已删除，但有 ${result.mediaCleanupFailures.length} 个媒体文件未能清理，请手动检查媒体目录。`);
+    }
+    return Boolean(result);
+  };
+
   const attachMessage = async (messageId: string) => {
     const taskId = detail?.id;
     if (!taskId) return;
@@ -441,6 +457,7 @@ export default function App() {
           onIgnore={(id) => void ignoreQueueItem(id)}
           onAttachToCurrentTask={(openMessageId) => void attachMessage(openMessageId)}
           onCreateManual={createManualTask}
+          onDeleteTask={deleteTask}
         />
         <div
           className="horizontal-split"

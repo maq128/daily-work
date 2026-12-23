@@ -18,6 +18,7 @@ const dbm = require('../src/db');
 const inbox = require('../src/inbox');
 const { app, start } = require('../src/server');
 const driver = require('../src/driver');
+const { cfg } = require('../src/config');
 
 const guard = setTimeout(() => { console.error('SMOKE TIMEOUT'); process.exit(2); }, 20000);
 guard.unref();
@@ -94,16 +95,20 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
   assert.equal((await get('/api/tasks/' + manual.json.task.id)).messages.length, 0);
   ok('手动纯文本任务（0..N 下界为 0）');
 
+  const deleteMediaKey = 'c'.repeat(64) + '.bin';
   inbox.ingestBundle({
     favorites: [{ openMessageId: 'msgAttach==', openConversationId: 'cidAttach==', tagCode: 'assetCateTagUntagged' }],
     messages: [{
       openMessageId: 'msgAttach==', openConversationId: 'cidAttach==', senderName: '成员丙',
       msgTime: '2026-12-20T09:00:00.000Z', msgType: 'text', text: 'stub attach target',
+      media: [{ mediaId: 'media-delete', type: 'file', key: deleteMediaKey, sha256: 'c'.repeat(64), size: 3 }],
     }],
     conversations: [{ openConversationId: 'cidAttach==', title: 'demo-tool', corpId: 'demoOrg' }],
     paging: { complete: true, hasMore: false, stopReason: 'source_complete', failures: [] },
     full: true, bundleId: 'attach-smoke',
   });
+  const mediaFile = path.join(cfg.mediaDir, deleteMediaKey);
+  fs.writeFileSync(mediaFile, 'bin');
   const attached = await send('/api/tasks/' + manual.json.task.id + '/messages', {
     messageId: 'msgAttach==', role: 'context', cancelFavorite: true,
   });
@@ -114,6 +119,18 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
   assert.equal(attached.json.detail.favoriteCleared, true);
   assert.equal((await get('/api/board')).queue.some((item) => item.openMessageId === 'msgAttach=='), false);
   ok('attach → 追加关联 + 取消收藏');
+
+  const wrongDelete = await send('/api/tasks/' + manual.json.task.id, { confirmTitle: '错误标题' }, 'DELETE');
+  assert.equal(wrongDelete.status, 400);
+  assert.equal(wrongDelete.json.error, 'CONFIRM_MISMATCH');
+  const deleted = await send('/api/tasks/' + manual.json.task.id, { confirmTitle: '纯文本任务' }, 'DELETE');
+  assert.equal(deleted.status, 200, JSON.stringify(deleted.json));
+  assert.ok(deleted.json.deletedMessageIds.includes('msgAttach=='));
+  assert.ok(deleted.json.deletedMediaKeys.includes(deleteMediaKey));
+  assert.deepEqual(deleted.json.mediaCleanupFailures, []);
+  assert.equal(fs.existsSync(mediaFile), false, '无引用媒体文件应被彻底删除');
+  assert.equal((await get('/api/tasks/' + manual.json.task.id)).error, 'TASK_NOT_FOUND');
+  ok('delete → 标题二次确认 + 任务记录清理');
 
   const pref = await send('/api/prefs', { splitter: { v: 0.42, h: 0.66 }, a_tab: 'todo' }, 'PUT');
   assert.equal(pref.json.ok, true);

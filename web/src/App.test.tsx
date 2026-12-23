@@ -247,6 +247,28 @@ function installFetch(state: MockState) {
       return reply({ detail: state.detail, favoriteCancel: { attempted: true, ok: true } });
     }
     const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+    if (taskMatch && method === 'DELETE') {
+      const id = decodeURIComponent(taskMatch[1]);
+      const allTasks = Object.values(state.tasks).flat();
+      const target = allTasks.find((task) => task.id === id) || (state.detail.id === id ? state.detail : null);
+      if (!target || (body as { confirmTitle?: string } | null)?.confirmTitle !== target.title) {
+        return reply({ error: 'CONFIRM_MISMATCH' }, 400);
+      }
+      for (const status of ['todo', 'doing', 'done', 'hold'] as const) {
+        state.tasks[status] = state.tasks[status].filter((task) => task.id !== id);
+      }
+      state.board.items = state.board.items.filter((task) => task.id !== id);
+      state.workdays = state.workdays.map((day) => ({
+        ...day,
+        items: day.items.filter((task) => task.id !== id),
+      }));
+      return reply({
+        taskId: id,
+        deletedMessageIds: [],
+        deletedMediaKeys: [],
+        mediaCleanupFailures: [],
+      });
+    }
     if (taskMatch && method === 'GET') return reply(state.detail);
     if (taskMatch && method === 'PATCH') {
       const payload = body as { title?: string; note?: string | null; status?: TaskSummary['status'] };
@@ -567,6 +589,37 @@ describe('M2 三面板交互', () => {
     expect(within(screen.getByLabelText('任务详情')).getByLabelText('任务备注')).toHaveValue('无消息引用');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
     expect(create?.body).toEqual({ title: '整理纯文本任务', note: '无消息引用', enterToday: true });
+  });
+
+  it('彻底删除任务需输入标题二次确认并清空当前详情', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
+    await findDetailTitle('任务一');
+    const deleteButton = within(taskPanel).getByRole('button', { name: '删除' });
+    await user.click(deleteButton);
+    const dialog = screen.getByRole('dialog', { name: '彻底删除任务？' });
+    expect(within(dialog).getByText('任务一', { selector: 'strong' })).toBeInTheDocument();
+    const confirm = within(dialog).getByRole('button', { name: '永久删除' });
+    expect(confirm).toBeDisabled();
+    const input = within(dialog).getByLabelText('输入任务标题以确认');
+    expect(input).toHaveFocus();
+    await user.type(input, '错误标题');
+    expect(confirm).toBeDisabled();
+    await user.clear(input);
+    await user.type(input, '任务一');
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'DELETE' && call.url === '/api/tasks/t1'
+    ))).toBe(true));
+    const request = state.calls.find((call) => call.method === 'DELETE' && call.url === '/api/tasks/t1');
+    expect(request?.body).toEqual({ confirmTitle: '任务一' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '彻底删除任务？' })).not.toBeInTheDocument());
+    expect(within(taskPanel).queryByRole('button', { name: /任务一/ })).not.toBeInTheDocument();
+    expect(await screen.findByText('选择一条任务查看详情')).toBeInTheDocument();
   });
 
   it('切换页签和折叠工作日时持久化视图状态', async () => {

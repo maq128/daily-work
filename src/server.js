@@ -153,6 +153,28 @@ app.patch('/api/tasks/:id', wrap((req, res) => {
   return res.json(sm.detail(req.params.id));
 }));
 
+app.delete('/api/tasks/:id', wrap((req, res) => {
+  const out = sm.deleteTask(req.params.id, req.body && req.body.confirmTitle);
+  const deletedMediaKeys = [];
+  const mediaCleanupFailures = [];
+  for (const key of out.mediaKeys) {
+    const file = resolveMedia(cfg.mediaDir, key);
+    if (!file) continue;
+    try {
+      fs.unlinkSync(file);
+      deletedMediaKeys.push(key);
+    } catch (error) {
+      mediaCleanupFailures.push({ key, code: error.code || 'MEDIA_DELETE_FAILED' });
+    }
+  }
+  return res.json({
+    taskId: out.taskId,
+    deletedMessageIds: out.deletedMessageIds,
+    deletedMediaKeys,
+    mediaCleanupFailures,
+  });
+}));
+
 app.post('/api/tasks/:id/enter', wrap((req, res) => {
   const workDate = req.body && req.body.workDate ? String(req.body.workDate) : todayLocal();
   if (!db().prepare('SELECT 1 AS x FROM workday WHERE work_date = ?').get(workDate)) {
