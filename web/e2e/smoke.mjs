@@ -212,8 +212,9 @@ try {
   await lightbox.waitFor({ state: 'detached' });
 
   const existingPages = new Set(context.pages());
-  assert.equal(await detail.getByRole('button', { name: '复制定位词并打开原群' }).count(), 1);
-  await detail.getByRole('button', { name: '复制定位词并打开原群' }).click();
+  const snapshotHandoff = detail.locator('.message-card').getByRole('button', { name: '复制定位词并打开原群' });
+  assert.equal(await snapshotHandoff.count(), 1);
+  await snapshotHandoff.click();
   let popup = null;
   const popupDeadline = Date.now() + 8000;
   while (!popup && Date.now() < popupDeadline) {
@@ -248,7 +249,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 顶部唯一回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
+  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

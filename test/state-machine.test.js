@@ -195,6 +195,8 @@ test('迁移可重复执行（M1 出口判据）', () => {
   const second = dbm.migrate();
   assert.deepEqual(first.applied, []);
   assert.deepEqual(second.applied, []);
+  const columns = dbm.db().prepare('PRAGMA table_info(task_message)').all().map((column) => column.name);
+  assert.equal(columns.includes('is_primary'), false, '主引用字段已由一次性迁移移除');
   assert.equal(dbm.integrityCheck().ok, true);
 });
 

@@ -188,25 +188,11 @@ export default function App() {
     return Boolean(updated);
   };
 
-  const updateTaskMessage = async (
-    taskId: string,
-    messageId: string,
-    payload: { primary?: boolean },
-  ) => {
-    const updated = await runAction(`message:${messageId}`, async () => {
-      const next = await api.updateTaskMessage(taskId, messageId, payload);
-      setDetail(next);
-      await Promise.all([loadOverview(), loadTasks()]);
-      return next;
-    });
-    return Boolean(updated);
-  };
-
   const attachMessage = async (messageId: string) => {
     const taskId = detail?.id;
     if (!taskId) return;
     const result = await runAction(`attach:${taskId}:${messageId}`, async () => {
-      const attached = await api.addTaskMessage(taskId, messageId, false, true);
+      const attached = await api.addTaskMessage(taskId, messageId, true);
       setDetail(attached.detail);
       await Promise.all([loadOverview(), loadTasks()]);
       return attached;
@@ -353,7 +339,7 @@ export default function App() {
   const visibleTasks = useMemo(() => {
     const needle = filter.trim().toLowerCase();
     if (!needle) return tasks;
-    return tasks.filter((task) => [task.title, task.note, task.primaryMessage?.text]
+    return tasks.filter((task) => [task.title, task.note, task.cardMessage?.text]
       .some((value) => String(value ?? '').toLowerCase().includes(needle)));
   }, [filter, tasks]);
 
@@ -475,7 +461,6 @@ export default function App() {
             hasWorkday={Boolean(board?.hasWorkday)}
             enteredToday={detailEnteredToday}
             onUpdateTask={updateTask}
-            onUpdateMessage={updateTaskMessage}
             onEnterToday={(id) => void enterToday(id)}
           />
         </div>

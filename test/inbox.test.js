@@ -16,7 +16,7 @@ dbm.migrate();
 
 const FAV = (mid, cid, text) => ({ openMessageId: mid, openConversationId: cid, tagCode: 'assetCateTagUntagged', createTime: '2026-12-15 17:21:10' });
 const MSG = (mid, cid, text, extra = {}) => ({
-  openMessageId: mid, openConversationId: cid, senderName: '成员丙', msgTime: '2026-12-15T17:21:10.000Z',
+  openMessageId: mid, openConversationId: cid, senderName: '成员丙', msgTime: extra.msgTime || '2026-12-15T17:21:10.000Z',
   msgType: 'text', text, media: extra.media || [], groupTitle: extra.groupTitle || 'demo-tool',
 });
 const P = { complete: true, hasMore: false, stopReason: 'source_complete', failures: [] };
@@ -48,7 +48,6 @@ test('转任务 · 默认需要取消收藏（FR-D11）', () => {
   assert.ok(out.task.title.length > 0);
   const d = out.detail;
   assert.equal(d.messages.length, 1);
-  assert.equal(d.messages[0].primary, true, '首条关联自动置主（§9.3-6）');
   // 已转任务的条目退出队列（差集基于 task_message，不靠单值水位）
   assert.equal(inbox.queue().length, 0);
 });
@@ -67,7 +66,7 @@ test('同一条消息可派生第二个任务（§3.2 多任务共用）', () =>
   const before = inbox.queue().length;
   const t2 = sm.createTask({ title: '由同一收藏再建的任务', source: 'manual' });
   const cid = dbm.db().prepare('SELECT id FROM chat_message WHERE open_message_id = ?').get('msgAAA==').id;
-  dbm.db().prepare('INSERT INTO task_message (task_id, message_id, role, is_primary, added_at) VALUES (?, ?, ?, 1, ?)')
+  dbm.db().prepare('INSERT INTO task_message (task_id, message_id, role, added_at) VALUES (?, ?, ?, ?)')
     .run(t2.id, cid, 'source', new Date().toISOString());
   assert.equal(sm.detail(t2.id).messages[0].openMessageId, 'msgAAA==', '共用同一条快照，不复制内容');
   assert.equal(inbox.queue().length, before);
@@ -76,13 +75,43 @@ test('同一条消息可派生第二个任务（§3.2 多任务共用）', () =>
 test('取消收藏标记（markFavoriteCleared 写 favorite_cleared）', () => {
   const task = sm.createTask({ title: '将被清理收藏', source: 'favorite' });
   const cm = dbm.db().prepare('SELECT id FROM chat_message WHERE open_message_id = ?').get('msgAAA==').id;
-  dbm.db().prepare('INSERT INTO task_message (task_id, message_id, role, is_primary, added_at) VALUES (?, ?, ?, 0, ?)')
+  dbm.db().prepare('INSERT INTO task_message (task_id, message_id, role, added_at) VALUES (?, ?, ?, ?)')
     .run(task.id, cm, 'context', new Date().toISOString());
   const r = inbox.markFavoriteCleared('msgAAA==', true, new Date(), task.id);
   assert.equal(r.ok, true);
   assert.equal(r.updated, 1, '只更新指定任务，不误伤共用同一条消息的其它任务');
   assert.equal(sm.detail(task.id).favoriteCleared, true);
 
+});
+
+test('任务卡片保留源消息或手动任务首条关联，详情快照按消息时间正序', () => {
+  inbox.ingestBundle({
+    favorites: [
+      FAV('msgOrderLate==', 'cidOrder=='),
+      FAV('msgOrderEarly==', 'cidOrder=='),
+      FAV('msgOrderSource==', 'cidOrder=='),
+    ],
+    messages: [
+      MSG('msgOrderLate==', 'cidOrder==', '较晚的消息', { msgTime: '2026-12-20T12:00:00.000Z' }),
+      MSG('msgOrderEarly==', 'cidOrder==', '较早的消息', { msgTime: '2026-12-20T08:00:00.000Z' }),
+      MSG('msgOrderSource==', 'cidOrder==', '创建任务时的源消息', { msgTime: '2026-12-20T10:00:00.000Z' }),
+    ],
+    paging: P, full: true, bundleId: 'order-test',
+  });
+
+  const manual = sm.createTask({ title: '手动排序任务', source: 'manual' });
+  inbox.addTaskMessage(manual.id, { messageId: 'msgOrderLate==' });
+  inbox.addTaskMessage(manual.id, { messageId: 'msgOrderEarly==' });
+  assert.equal(sm.cardMessage(manual.id).open_message_id, 'msgOrderLate==', '手动任务取第一条关联消息');
+  assert.deepEqual(
+    sm.detail(manual.id).messages.map((message) => message.openMessageId),
+    ['msgOrderEarly==', 'msgOrderLate=='],
+    '快照按消息时间正序',
+  );
+
+  const converted = inbox.convert({ openMessageId: 'msgOrderSource==' });
+  inbox.addTaskMessage(converted.task.id, { messageId: 'msgOrderEarly==' });
+  assert.equal(sm.cardMessage(converted.task.id).open_message_id, 'msgOrderSource==', '收藏任务卡片固定使用源消息');
 });
 
 test('忽略条目（FR-D4）', () => {

@@ -221,8 +221,8 @@ function convert({ openMessageId, title, enterToday = false, keepFavorite = fals
     const task = sm.createTask({ title: finalTitle, source: 'favorite', at: new Date(ts) });
 
     db().prepare(
-      `INSERT INTO task_message (task_id, message_id, role, is_primary, added_at)
-       VALUES (?, ?, 'source', 1, ?) ON CONFLICT (task_id, message_id) DO NOTHING`
+      `INSERT INTO task_message (task_id, message_id, role, added_at)
+       VALUES (?, ?, 'source', ?) ON CONFLICT (task_id, message_id) DO NOTHING`
     ).run(task.id, cm.id, ts);
 
     if (enterToday) sm.enterWorkday(task.id, localDateStr(new Date(ts)), new Date(ts));
@@ -244,8 +244,8 @@ function resolveMessage(ref) {
   return db().prepare('SELECT * FROM chat_message WHERE id = ? OR open_message_id = ?').get(ref, ref);
 }
 
-// 给已有任务追加一条已入库消息（FR-C5b）；首条关联自动成为主引用。
-function addTaskMessage(taskId, { messageId, role = 'context', primary = false } = {}) {
+// 给已有任务追加一条已入库消息（FR-C5b）。
+function addTaskMessage(taskId, { messageId, role = 'context' } = {}) {
   if (!messageId) throw Object.assign(new Error('MESSAGE_REQUIRED'), { code: 'MESSAGE_REQUIRED', http: 400 });
   const ts = iso(new Date());
   return tx(() => {
@@ -253,42 +253,12 @@ function addTaskMessage(taskId, { messageId, role = 'context', primary = false }
     if (!task) throw Object.assign(new Error('TASK_NOT_FOUND'), { code: 'TASK_NOT_FOUND', http: 404 });
     const msg = resolveMessage(messageId);
     if (!msg) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND', http: 404 });
-    const hasPrimary = Boolean(db().prepare('SELECT 1 AS x FROM task_message WHERE task_id = ? AND is_primary = 1').get(taskId));
-    const makePrimary = Boolean(primary) || !hasPrimary;
-    if (makePrimary) db().prepare('UPDATE task_message SET is_primary = 0 WHERE task_id = ?').run(taskId);
     db().prepare(
-      `INSERT INTO task_message (task_id, message_id, role, is_primary, added_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO task_message (task_id, message_id, role, added_at)
+       VALUES (?, ?, ?, ?)
        ON CONFLICT (task_id, message_id) DO UPDATE SET
-         role = excluded.role,
-         is_primary = CASE WHEN excluded.is_primary = 1 THEN 1 ELSE task_message.is_primary END`
-    ).run(taskId, msg.id, role, makePrimary ? 1 : 0, ts);
-    db().prepare('UPDATE task SET updated_at = ? WHERE id = ?').run(ts, taskId);
-    return sm.detail(taskId);
-  });
-}
-
-// 切换任务主引用（§9.3-6）。
-function updateTaskMessage(taskId, messageRef, { primary } = {}) {
-  if (primary === undefined) {
-    throw Object.assign(new Error('无可更新字段'), { code: 'BAD_REQUEST', http: 400 });
-  }
-  if (primary !== undefined && typeof primary !== 'boolean') {
-    throw Object.assign(new Error('primary 必须是布尔值'), { code: 'BAD_REQUEST', http: 400 });
-  }
-  const ts = iso(new Date());
-  return tx(() => {
-    if (!sm.byId(taskId)) throw Object.assign(new Error('TASK_NOT_FOUND'), { code: 'TASK_NOT_FOUND', http: 404 });
-    const msg = resolveMessage(messageRef);
-    if (!msg) throw Object.assign(new Error('MESSAGE_NOT_FOUND'), { code: 'MESSAGE_NOT_FOUND', http: 404 });
-    const link = db().prepare('SELECT * FROM task_message WHERE task_id = ? AND message_id = ?').get(taskId, msg.id);
-    if (!link) throw Object.assign(new Error('MESSAGE_NOT_LINKED'), { code: 'MESSAGE_NOT_LINKED', http: 404 });
-    if (primary === true) {
-      db().prepare('UPDATE task_message SET is_primary = 0 WHERE task_id = ?').run(taskId);
-      db().prepare('UPDATE task_message SET is_primary = 1 WHERE task_id = ? AND message_id = ?').run(taskId, msg.id);
-    } else if (primary === false && link.is_primary) {
-      throw Object.assign(new Error('不能直接取消唯一主引用，请先把其他消息设为主引用'), { code: 'PRIMARY_REQUIRED', http: 400 });
-    }
+         role = excluded.role`
+    ).run(taskId, msg.id, role, ts);
     db().prepare('UPDATE task SET updated_at = ? WHERE id = ?').run(ts, taskId);
     return sm.detail(taskId);
   });
@@ -326,7 +296,7 @@ function ignore(openMessageId, at = new Date()) {
 }
 
 module.exports = {
-  ingestBundle, queue, queueCount, convert, addTaskMessage, updateTaskMessage, suggestTitle,
+  ingestBundle, queue, queueCount, convert, addTaskMessage, suggestTitle,
   markFavoriteCleared, ignore, upsertChatMessage,
   corpusFor, rowDegraded, alternativesFor,
 };

@@ -23,7 +23,7 @@ function taskSummary(overrides: Partial<TaskSummary> = {}): TaskSummary {
     favorLater: false,
     workLogId: null,
     workDate: null,
-    primaryMessage: {
+    cardMessage: {
       id: 'm1',
       openMessageId: 'msg-1==',
       openConversationId: 'cid-1==',
@@ -54,7 +54,6 @@ function taskDetail(overrides: Partial<TaskDetail> = {}): TaskDetail {
       text: '请跟进示例任务',
       media: [],
       keyword: '示例任务',
-      primary: true,
       sourceValid: true,
       role: 'source',
     }],
@@ -173,7 +172,6 @@ function installFetch(state: MockState) {
           text: '请把这条消息转成任务',
           media: [],
           keyword: '示例消息',
-          primary: true,
           sourceValid: true,
           role: 'source',
         }],
@@ -236,7 +234,6 @@ function installFetch(state: MockState) {
         text: item.text,
         media: item.media,
         keyword: item.keyword,
-        primary: false,
         sourceValid: true,
         role: 'context',
       };
@@ -248,20 +245,6 @@ function installFetch(state: MockState) {
       state.board.queue = state.board.queue.filter((entry) => entry.openMessageId !== payload.messageId);
       state.board.queueCount = state.board.queue.length;
       return reply({ detail: state.detail, favoriteCancel: { attempted: true, ok: true } });
-    }
-    const messageMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/messages\/([^/]+)$/);
-    if (messageMatch && method === 'PATCH') {
-      const messageId = decodeURIComponent(messageMatch[2]);
-      const payload = body as { primary?: boolean };
-      let messages = state.detail.messages.map((message) => {
-        if (message.openMessageId !== messageId) return message;
-        return message;
-      });
-      if (payload.primary) {
-        messages = messages.map((message) => ({ ...message, primary: message.openMessageId === messageId }));
-      }
-      state.detail = { ...state.detail, messages, updatedAt: '2026-12-22T05:00:00.000Z' };
-      return reply(state.detail);
     }
     const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
     if (taskMatch && method === 'GET') return reply(state.detail);
@@ -320,7 +303,7 @@ describe('M2 三面板交互', () => {
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
     expect(await findDetailTitle('任务一')).toHaveValue('任务一');
     expect(within(screen.getByLabelText('任务详情')).getByText('请跟进示例任务')).toBeInTheDocument();
-    expect(screen.getByText('主引用')).toBeInTheDocument();
+    expect(screen.queryByText('主引用')).not.toBeInTheDocument();
     expect(within(taskPanel).queryByText('焦点')).not.toBeInTheDocument();
     expect(document.querySelector('.message-keyword')).toBeNull();
   });
@@ -469,7 +452,7 @@ describe('M2 三面板交互', () => {
     expect(prefCall?.body).toEqual({ splitter: { vRatio: 0.34, hRatio: 0.57 } });
   });
 
-  it('顶部唯一按钮复制定位词并打开原群，原页面不跳转', async () => {
+  it('在快照发送人和群名后复制定位词并打开原群，原页面不跳转', async () => {
     const user = userEvent.setup();
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
@@ -488,9 +471,12 @@ describe('M2 三面板交互', () => {
       const taskPanel = screen.getByLabelText('任务列表');
       await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
       await findDetailTitle('任务一');
-      const handoffButtons = screen.getAllByRole('button', { name: '复制定位词并打开原群' });
-      expect(handoffButtons).toHaveLength(1);
-      await user.click(handoffButtons[0]);
+      const detail = screen.getByLabelText('任务详情');
+      const handoffButton = within(detail).getByRole('button', { name: '复制定位词并打开原群' });
+      const groupName = within(detail).getByText('示例群');
+      expect(groupName.compareDocumentPosition(handoffButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(handoffButton.closest('.message-card')).not.toBeNull();
+      await user.click(handoffButton);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
       expect(openSpy).toHaveBeenCalledWith('about:blank', 'dwq-dingtalk-handoff', expect.stringContaining('popup=yes'));
       expect(fakePopup.location.href).toBe('/go/msg-1%3D%3D');
@@ -608,7 +594,7 @@ describe('M2 三面板交互', () => {
     ))).toBe(true));
   });
 
-  it('切换主引用且不再提供定位词编辑入口', async () => {
+  it('取消主引用后每条快照独立保留回跳按钮且不提供定位词编辑入口', async () => {
     state.detail.messages.push({
       id: 'm2',
       openMessageId: 'msg-2==',
@@ -620,7 +606,6 @@ describe('M2 三面板交互', () => {
       text: '补充消息',
       media: [],
       keyword: '补充词',
-      primary: false,
       sourceValid: true,
       role: 'context',
     });
@@ -633,17 +618,22 @@ describe('M2 三面板交互', () => {
     const detail = screen.getByLabelText('任务详情');
 
     expect(within(detail).queryByRole('button', { name: '修改定位词' })).not.toBeInTheDocument();
-
-    await user.click(within(detail).getByRole('button', { name: '设为主引用' }));
-    await waitFor(() => expect(state.detail.messages.find((message) => message.openMessageId === 'msg-2==')?.primary).toBe(true));
-    expect(state.calls.find((call) => call.url.includes('/messages/msg-2%3D%3D'))?.body).toEqual({ primary: true });
+    expect(within(detail).queryByText('主引用')).not.toBeInTheDocument();
+    expect(within(detail).queryByRole('button', { name: '设为主引用' })).not.toBeInTheDocument();
+    const cards = detail.querySelectorAll('.message-card');
+    expect(cards).toHaveLength(2);
+    cards.forEach((card) => {
+      expect(within(card as HTMLElement).getByRole('button', { name: '复制定位词并打开原群' })).toBeInTheDocument();
+    });
   });
 
   it('从待归类卡片把收藏关联到当前任务', async () => {
+    state.tasks.todo = [taskSummary({ note: '卡片备注' })];
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
+    expect(within(taskPanel).getByText('卡片备注')).toHaveClass('task-note');
     const disabledAttach = within(taskPanel).getByRole('button', { name: '关联到当前任务' });
     expect(disabledAttach).toBeDisabled();
     expect(within(disabledAttach.parentElement!).getAllByRole('button').map((button) => button.textContent))
@@ -659,9 +649,11 @@ describe('M2 三面板交互', () => {
       call.method === 'POST' && call.url === '/api/tasks/t1/messages'
     ))).toBe(true));
     const attach = state.calls.find((call) => call.method === 'POST' && call.url === '/api/tasks/t1/messages');
-    expect(attach?.body).toEqual({ messageId: 'msg-q==', role: 'context', primary: false, cancelFavorite: true });
+    expect(attach?.body).toEqual({ messageId: 'msg-q==', role: 'context', cancelFavorite: true });
     expect(await within(detail).findByText('请把这条消息转成任务')).toBeInTheDocument();
     await waitFor(() => expect(within(taskPanel).queryByRole('button', { name: '关联到当前任务' })).not.toBeInTheDocument());
     expect(within(taskPanel).queryByText('请把这条消息转成任务')).not.toBeInTheDocument();
+    expect(within(taskPanel).getByText('请跟进示例任务')).toBeInTheDocument();
+    expect(within(taskPanel).getByText('卡片备注')).toBeInTheDocument();
   });
 });

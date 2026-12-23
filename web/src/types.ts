@@ -19,7 +19,6 @@ export interface MessageSnapshot {
   text: string | null;
   media?: MediaSnapshot[];
   keyword: string | null;
-  primary?: boolean;
   sourceValid: boolean;
   role?: string;
 }
@@ -60,7 +59,7 @@ export interface TaskSummary {
   favorLater: boolean;
   workLogId: string | null;
   workDate: string | null;
-  primaryMessage: {
+  cardMessage: {
     id: string;
     openMessageId: string;
     openConversationId: string;

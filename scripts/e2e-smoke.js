@@ -62,12 +62,11 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
 
   const c1 = await send('/api/tasks', { openMessageId: 'msgStub==', enterToday: false });
   assert.equal(c1.json.needsFavoriteCancel, true, JSON.stringify(c1.json));
-  const c1State = JSON.stringify({ cancel: c1.json.favoriteCancel, cleared: c1.json.detail.favoriteCleared, primary: c1.json.detail.messages[0].primary });
+  const c1State = JSON.stringify({ cancel: c1.json.favoriteCancel, cleared: c1.json.detail.favoriteCleared });
   assert.equal(c1.json.favoriteCancel.attempted, true, c1State);
   assert.equal(c1.json.favoriteCancel.ok, true, c1State);
   assert.equal(c1.json.detail.favoriteCleared, true, c1State);
-  assert.equal(c1.json.detail.messages[0].primary, true, c1State);
-  ok('convert → 任务 + 主引用 + 取消收藏');
+  ok('convert → 任务 + 消息快照 + 取消收藏');
 
   assert.equal((await get('/api/board')).queue.length, 0, '已转换条目退出队列');
   ok('队列差集');
@@ -106,7 +105,7 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
     full: true, bundleId: 'attach-smoke',
   });
   const attached = await send('/api/tasks/' + manual.json.task.id + '/messages', {
-    messageId: 'msgAttach==', role: 'context', primary: false, cancelFavorite: true,
+    messageId: 'msgAttach==', role: 'context', cancelFavorite: true,
   });
   assert.equal(attached.status, 200, JSON.stringify(attached.json));
   assert.equal(attached.json.favoriteCancel.attempted, true);

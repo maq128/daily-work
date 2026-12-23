@@ -10,8 +10,8 @@ const { cfg } = require('./config');
 
 let db;
 
-// 迁移指令展开：目前只有 @check-column（SQLite 无 ALTER TABLE ADD COLUMN IF NOT EXISTS）
-// 只做两件事：表/列名必须是合法标识符；表不存在或列已存在则跳过该段。
+// 迁移指令展开：条件执行列相关语句，并做标识符与表存在性检查。
+// @check-column：列已存在则跳过；@require-column：列不存在则跳过（用于一次性删列）。
 // 注释里出现指令名不会生效——预处理按整行匹配，`--` 与 `/* */` 行直接跳过（真机踩过注释误触发）
 function expandDirectives(handle, sql) {
   const lines = String(sql).split('\n');
@@ -31,21 +31,33 @@ function expandDirectives(handle, sql) {
     if (inBlockComment) { out.push(line); continue; }
 
     // 结束标记：永远被吸收，绝不交给 SQLite
-    if (/^@end-check\b/.test(t)) { if (skip > 0) skip -= 1; continue; }
+    if (/^@end-(check|require)\b/.test(t)) { if (skip > 0) skip -= 1; continue; }
 
     if (skip > 0) {
-      if (/^@check-column\b/.test(t)) skip += 1;     // 嵌套
+      if (/^@(check|require)-column\b/.test(t)) skip += 1; // 嵌套
       continue;                                       // 条件已满足 → 丢弃语句
     }
 
-    const m = t.match(/^@check-column\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+    const required = t.match(/^@require-column\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+    const checked = required ? null : t.match(/^@check-column\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_]*)$/);
+    const m = required || checked;
     if (!m) { out.push(line); continue; }
     const [, table, column] = m;
     const tableExists = handle.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table);
-    if (!tableExists) { skip += 1; out.push(`-- @check-column ${table}.${column}: 表不存在，跳过该段`); continue; }
+    if (!tableExists) {
+      skip += 1;
+      out.push(`-- @${required ? 'require' : 'check'}-column ${table}.${column}: 表不存在，跳过该段`);
+      continue;
+    }
     const cols = handle.prepare(`PRAGMA table_info("${table}")`).all().map((c) => c.name);
-    if (cols.includes(column)) { skip += 1; continue; }
-    out.push(`-- @check-column ${table}.${column}: 列不存在，执行下方语句`);
+    const exists = cols.includes(column);
+    const shouldSkip = required ? !exists : exists;
+    if (shouldSkip) {
+      skip += 1;
+      out.push(`-- @${required ? 'require' : 'check'}-column ${table}.${column}: 条件不满足，跳过该段`);
+      continue;
+    }
+    out.push(`-- @${required ? 'require' : 'check'}-column ${table}.${column}: 执行下方语句`);
   }
   return out.join('\n');
 }

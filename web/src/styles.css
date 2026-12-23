@@ -560,6 +560,16 @@ button {
   font-weight: 650;
 }
 
+.task-note {
+  margin: 5px 0 0 15px;
+  color: #52616f;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .status-dot {
   width: 8px;
   height: 8px;
@@ -1263,10 +1273,6 @@ button {
   background: #fff;
 }
 
-.message-card.primary {
-  border-left: 3px solid #2a8278;
-}
-
 .message-meta {
   display: flex;
   justify-content: space-between;
@@ -1274,8 +1280,9 @@ button {
   align-items: flex-start;
 }
 
-.message-meta > div:first-child {
+.message-meta-main {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: baseline;
   min-width: 0;
@@ -1303,17 +1310,11 @@ button {
   font-size: 9px;
 }
 
-.primary-badge,
 .invalid-badge {
   padding: 2px 5px;
   border-radius: 4px;
   font-size: 9px !important;
   font-weight: 650;
-}
-
-.primary-badge {
-  color: #1b6d64 !important;
-  background: #e2f2ef;
 }
 
 .invalid-badge {
@@ -1376,15 +1377,6 @@ button {
   background: #f7efe6;
 }
 
-.message-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px dashed #e3e8ec;
-}
-
 .copy-hint {
   margin: 7px 0 0;
   padding: 6px 8px;
@@ -1413,6 +1405,11 @@ button {
   color: #fff;
   background: #1b5e57;
   border-color: #1b5e57;
+}
+
+.message-handoff-button {
+  padding: 3px 7px;
+  font-size: 9px;
 }
 
 .manual-copy-box {

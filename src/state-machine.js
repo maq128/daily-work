@@ -16,11 +16,13 @@ const openSession = (taskId) => db().prepare('SELECT * FROM session WHERE task_i
 const lastClosed = (taskId) => db().prepare(
   'SELECT end_at FROM session WHERE task_id = ? AND end_at IS NOT NULL ORDER BY end_at DESC LIMIT 1'
 ).get(taskId);
-const primaryMessage = (taskId) => db().prepare(
-  `SELECT cm.*, tm.role, tm.is_primary
+const cardMessage = (taskId) => db().prepare(
+  `SELECT cm.*, tm.role
      FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
     WHERE tm.task_id = ?
-    ORDER BY tm.is_primary DESC, tm.added_at DESC LIMIT 1`
+    ORDER BY CASE tm.role WHEN 'source' THEN 0 ELSE 1 END,
+             tm.added_at ASC, tm.rowid ASC
+    LIMIT 1`
 ).get(taskId);
 
 function history(taskId, from, to, reason, at) {
@@ -233,7 +235,7 @@ function deleteWorkLog(workLogId, at = new Date()) {
 function shapeTask(row, extra = {}) {
   const open = row.id ? openSession(row.id) : null;
   const done = row.id ? lastClosed(row.id) : null;
-  const msg = row.id ? primaryMessage(row.id) : null;
+  const msg = row.id ? cardMessage(row.id) : null;
   return {
     id: row.id,
     title: row.title,
@@ -249,7 +251,7 @@ function shapeTask(row, extra = {}) {
     favorLater: Boolean(row.favor_later),
     workLogId: row.work_log_id || null,
     workDate: row.work_date || null,
-    primaryMessage: msg ? {
+    cardMessage: msg ? {
       id: msg.id,
       openMessageId: msg.open_message_id,
       openConversationId: msg.open_conversation_id,
@@ -317,7 +319,7 @@ function listTasks({ status = null, q = '', sort = 'updated' } = {}) {
   const needle = String(q || '').trim().toLowerCase();
   const items = rows.map((r) => shapeTask(r));
   if (!needle) return items;
-  return items.filter((t) => [t.title, t.note, t.primaryMessage && t.primaryMessage.text]
+  return items.filter((t) => [t.title, t.note, t.cardMessage && t.cardMessage.text]
     .some((v) => String(v || '').toLowerCase().includes(needle)));
 }
 
@@ -346,9 +348,12 @@ function detail(taskId) {
   return tx(() => {
     const sessions = db().prepare('SELECT * FROM session WHERE task_id = ? ORDER BY start_at DESC').all(taskId);
     const messages = db().prepare(
-      `SELECT tm.role, tm.is_primary, cm.*
+      `SELECT tm.role, cm.*
          FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
-        WHERE tm.task_id = ? ORDER BY tm.is_primary DESC, tm.added_at DESC`
+        WHERE tm.task_id = ?
+        ORDER BY (julianday(cm.msg_time) IS NULL) ASC,
+                 julianday(cm.msg_time) ASC,
+                 tm.added_at ASC, tm.rowid ASC, cm.id ASC`
     ).all(taskId);
     const hist = db().prepare('SELECT * FROM status_history WHERE task_id = ? ORDER BY at DESC').all(taskId);
     const logs = db().prepare('SELECT * FROM work_log WHERE task_id = ? ORDER BY work_date DESC').all(taskId);
@@ -363,7 +368,7 @@ function detail(taskId) {
         groupTitle: m.group_title, senderName: m.sender_name, msgTime: m.msg_time, msgType: m.msg_type,
         text: m.snapshot_text, media: safeJson(m.snapshot_media),
         keyword: m.jump_keyword || null,
-        primary: Boolean(m.is_primary), sourceValid: Boolean(m.source_valid), role: m.role,
+        sourceValid: Boolean(m.source_valid), role: m.role,
       })),
       history: hist.map((h) => ({ from: h.from_status, to: h.to_status, reason: h.reason, at: h.at })),
       workLogs: logs.map((l) => ({ id: l.id, workDate: l.work_date, createdAt: l.created_at })),
@@ -373,5 +378,5 @@ function detail(taskId) {
 
 module.exports = {
   STATES, createTask, setTitle, setStatus, updateTask, enterWorkday, complete, hold,
-  deleteWorkLog, openWorkday, enrollOpenTasks, board, listTasks, listWorkdays, detail, openSession, byId, primaryMessage,
+  deleteWorkLog, openWorkday, enrollOpenTasks, board, listTasks, listWorkdays, detail, openSession, byId, cardMessage,
 };

@@ -206,7 +206,6 @@ app.post('/api/tasks/:taskId/messages', wrapAsync(async (req, res) => {
   }
   return res.json({ detail: sm.detail(req.params.taskId), favoriteCancel });
 }));
-app.patch('/api/tasks/:taskId/messages/:messageId', wrap((req, res) => res.json(inbox.updateTaskMessage(req.params.taskId, req.params.messageId, req.body || {}))));
 
 // 短时效入群链接，服务端换取、只在需要时生成（§11.2）
 app.get('/go/:messageId', wrapAsync(async (req, res) => {

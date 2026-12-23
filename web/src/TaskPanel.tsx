@@ -223,12 +223,13 @@ export function TaskPanel({
                 <span className={`status-dot status-${task.status}`} aria-hidden="true" />
                 <strong>{task.title}</strong>
               </div>
+              {task.note && <p className="task-note">{task.note}</p>}
               {task.status === 'doing' && task.openSession && (
                 <span className="task-running">进行中 · 开始于 {formatDateTime(task.openSession.startAt)}</span>
               )}
-              {task.primaryMessage?.text && <p className="task-snippet">{task.primaryMessage.text}</p>}
+              {task.cardMessage?.text && <p className="task-snippet">{task.cardMessage.text}</p>}
               <div className="task-card-foot">
-                <span>{task.primaryMessage?.groupTitle || '无关联消息'}</span>
+                <span>{task.cardMessage?.groupTitle || '无关联消息'}</span>
                 <time dateTime={task.updatedAt}>{formatDateTime(task.updatedAt)}</time>
               </div>
             </button>

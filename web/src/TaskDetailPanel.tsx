@@ -12,11 +12,6 @@ interface Props {
   hasWorkday: boolean;
   enteredToday: boolean;
   onUpdateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => Promise<boolean>;
-  onUpdateMessage: (
-    taskId: string,
-    messageId: string,
-    payload: { primary?: boolean },
-  ) => Promise<boolean>;
   onEnterToday: (id: string) => void;
 }
 
@@ -54,47 +49,35 @@ function MediaView({ message, onPreview }: { message: MessageSnapshot; onPreview
 }
 
 function MessageCard({
-  taskId,
   message,
-  actionBusy,
-  onUpdateMessage,
   onPreview,
+  onHandoff,
 }: {
-  taskId: string;
   message: MessageSnapshot;
-  actionBusy: string | null;
-  onUpdateMessage: Props['onUpdateMessage'];
   onPreview: (image: PreviewImage) => void;
+  onHandoff: (message: MessageSnapshot) => void;
 }) {
-  const messageBusy = actionBusy === `message:${message.openMessageId}`;
-
   return (
-    <article className={`message-card ${message.primary ? 'primary' : ''}`}>
+    <article className="message-card">
       <div className="message-meta">
-        <div>
+        <div className="message-meta-main">
           <strong>{message.senderName || '未知发送人'}</strong>
           <span>{message.groupTitle || '未知群聊'}</span>
+          <button
+            type="button"
+            className="mini-action primary handoff-button message-handoff-button"
+            onClick={() => onHandoff(message)}
+          >
+            复制定位词并打开原群
+          </button>
         </div>
         <div className="message-meta-right">
-          {message.primary && <span className="primary-badge">主引用</span>}
           {!message.sourceValid && <span className="invalid-badge">来源已失效 · 显示快照</span>}
           <time dateTime={message.msgTime ?? undefined}>{formatFullDateTime(message.msgTime)}</time>
         </div>
       </div>
       <p className="message-text">{message.text || '该消息没有文本快照。'}</p>
       <MediaView message={message} onPreview={onPreview} />
-      {!message.primary && (
-        <div className="message-actions">
-          <button
-            type="button"
-            className="mini-action"
-            disabled={messageBusy}
-            onClick={() => void onUpdateMessage(taskId, message.openMessageId, { primary: true })}
-          >
-            {messageBusy ? '切换中…' : '设为主引用'}
-          </button>
-        </div>
-      )}
     </article>
   );
 }
@@ -106,7 +89,6 @@ export function TaskDetailPanel({
   hasWorkday,
   enteredToday,
   onUpdateTask,
-  onUpdateMessage,
   onEnterToday,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState('');
@@ -115,8 +97,6 @@ export function TaskDetailPanel({
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const [handoffHint, setHandoffHint] = useState<string | null>(null);
   const [manualKeyword, setManualKeyword] = useState<string | null>(null);
-  const primaryMessage = task?.messages.find((message) => message.primary) ?? null;
-  const primaryKeyword = primaryMessage?.keyword?.trim() || '';
   const closePreview = useCallback(() => setPreviewImage(null), []);
 
   useEffect(() => {
@@ -164,10 +144,10 @@ export function TaskDetailPanel({
     if (!ok) setStatusDraft(task.status);
   };
 
-  const handleHandoff = async () => {
-    if (!primaryMessage) return;
-    if (!primaryKeyword) {
-      const opened = navigateExternalWindow(primaryMessage.openMessageId);
+  const handleHandoff = async (message: MessageSnapshot) => {
+    const keyword = message.keyword?.trim() || '';
+    if (!keyword) {
+      const opened = navigateExternalWindow(message.openMessageId);
       setManualKeyword(null);
       setHandoffHint(opened
         ? '该消息没有定位词，已在新窗口打开原群入口；交接窗口会自动关闭，进群后可按发送人 + 日期查找。'
@@ -175,15 +155,15 @@ export function TaskDetailPanel({
       return;
     }
     const handoffWindow = prepareExternalWindow();
-    const copied = await copyText(primaryKeyword);
+    const copied = await copyText(keyword);
     if (!copied) {
       try { handoffWindow?.close(); } catch { /* 窗口可能已被浏览器关闭 */ }
-      setManualKeyword(primaryKeyword);
+      setManualKeyword(keyword);
       setHandoffHint('自动复制失败，请手动复制下面的定位词。');
       return;
     }
     setManualKeyword(null);
-    const opened = navigateExternalWindow(primaryMessage.openMessageId, handoffWindow);
+    const opened = navigateExternalWindow(message.openMessageId, handoffWindow);
     setHandoffHint(opened
       ? '定位词已复制，已在新窗口打开原群入口；交接窗口会自动关闭，原应用页面保持不变。'
       : '定位词已复制，但浏览器阻止了新窗口。请允许弹出窗口后重试。');
@@ -228,15 +208,6 @@ export function TaskDetailPanel({
           <span className="detail-id">{task.id}</span>
         </div>
         <div className="detail-summary">
-          {primaryMessage && (
-            <button
-              type="button"
-              className="mini-action primary handoff-button"
-              onClick={() => void handleHandoff()}
-            >
-              复制定位词并打开原群
-            </button>
-          )}
           <select
             className={`status-pill inline-status-select status-${statusDraft}`}
             aria-label="任务状态"
@@ -306,11 +277,9 @@ export function TaskDetailPanel({
                 {task.messages.map((message) => (
                   <MessageCard
                     key={message.id}
-                    taskId={task.id}
                     message={message}
-                    actionBusy={actionBusy}
-                    onUpdateMessage={onUpdateMessage}
                     onPreview={setPreviewImage}
+                    onHandoff={(selected) => void handleHandoff(selected)}
                   />
                 ))}
               </div>

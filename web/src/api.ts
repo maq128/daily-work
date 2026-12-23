@@ -78,22 +78,14 @@ export const api = {
       body: JSON.stringify(payload),
     })
   ),
-  addTaskMessage: (taskId: string, messageId: string, primary = false, cancelFavorite = false) => (
+  addTaskMessage: (taskId: string, messageId: string, cancelFavorite = false) => (
     request<{
       detail: TaskDetail;
       favoriteCancel?: { attempted: boolean; ok?: boolean; code?: string | null };
     }>(`/api/tasks/${encodeURIComponent(taskId)}/messages`, {
       method: 'POST',
-      body: JSON.stringify({ messageId, role: 'context', primary, cancelFavorite }),
+      body: JSON.stringify({ messageId, role: 'context', cancelFavorite }),
     })
-  ),
-  updateTaskMessage: (
-    taskId: string,
-    messageId: string,
-    payload: { primary?: boolean },
-  ) => request<TaskDetail>(
-    `/api/tasks/${encodeURIComponent(taskId)}/messages/${encodeURIComponent(messageId)}`,
-    { method: 'PATCH', body: JSON.stringify(payload) },
   ),
   ignoreQueue: (openMessageId: string) => request<{ ok: true }>('/api/queue/ignore', {
     method: 'POST',
