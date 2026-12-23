@@ -71,7 +71,6 @@ export interface TaskSummary {
     keyword: string | null;
     sourceValid: boolean;
   } | null;
-  carriedFrom?: string;
 }
 
 export interface TaskDetail extends TaskSummary {
@@ -101,7 +100,6 @@ export interface BoardResponse {
   today: string;
   hasWorkday: boolean;
   items: TaskSummary[];
-  carried: TaskSummary[];
   counts: Partial<Record<TaskStatus, number>>;
   queue: QueueItem[];
   queueCount: number;

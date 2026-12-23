@@ -66,7 +66,6 @@ export function WorkdayPanel({
   onOpenWorkday,
   onRemoveWorkLog,
 }: Props) {
-  const focusedInCarried = Boolean(focusTaskId && board?.carried.some((task) => task.id === focusTaskId));
   return (
     <aside className="panel workday-panel" aria-label="每日任务情况">
       <div className="panel-heading">
@@ -90,23 +89,6 @@ export function WorkdayPanel({
         </div>
       </div>
 
-      {board && board.carried.length > 0 && (
-        <section className="carried-box">
-          <div className="section-label">
-            <span>延续中</span>
-            {focusedInCarried && <span className="focus-badge">焦点</span>}
-          </div>
-          <div className="day-task-list">
-            {board.carried.map((task) => (
-              <div key={task.id} className="carried-row">
-                <TaskRow task={task} focused={focusTaskId === task.id} onSelect={onSelectTask} />
-                {task.carriedFrom && <small>延续自 {task.carriedFrom}</small>}
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
       <div className="workday-list">
         {workdays.length === 0 && (
           <div className="empty-state">
@@ -116,8 +98,9 @@ export function WorkdayPanel({
         )}
         {workdays.map((day) => {
           const expanded = expandedDate === day.workDate;
+          const isToday = day.workDate === board?.today;
           return (
-            <section key={day.workDate} className={`day-drawer ${expanded ? 'expanded' : ''}`}>
+            <section key={day.workDate} className={`day-drawer ${expanded ? 'expanded' : ''} ${isToday ? 'today' : ''}`}>
               <button
                 type="button"
                 className="day-header"
@@ -126,7 +109,9 @@ export function WorkdayPanel({
               >
                 <span className="day-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
                 <span className="day-date">{day.workDate}</span>
-                <span className="day-label">{formatDateLabel(day.workDate)}</span>
+                <span className="day-label">
+                  {isToday ? <span className="today-tag">今天</span> : formatDateLabel(day.workDate)}
+                </span>
                 <span className="day-count">{day.items.length}</span>
               </button>
               {expanded && (

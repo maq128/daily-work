@@ -258,10 +258,12 @@ function start() {
   dbm.migrate();
   const backfill = require('./backfill').runOnce();   // 裸串时间一次性回填（§12.4.4-3）
   const keywordBackfill = require('./backfill').runKeywordOnce();
+  const enrollBackfill = require('./backfill').runEnrollOpenTasksOnce();
   const server = app.listen(cfg.port, cfg.host, () => {
     const bf = backfill.skipped ? '' : `  msg_time 回填 ${backfill.changed}/${backfill.scanned} 行`;
     const kf = keywordBackfill.skipped ? '' : `  keyword 回填 ${keywordBackfill.changed}/${keywordBackfill.scanned} 行`;
-    process.stdout.write(`daily-work listening on http://${cfg.host}:${cfg.port}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}${kf}\n`);
+    const ef = enrollBackfill.skipped ? '' : `  处理中任务补入今天 ${enrollBackfill.inserted}/${enrollBackfill.scanned} 行`;
+    process.stdout.write(`daily-work listening on http://${cfg.host}:${cfg.port}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}${kf}${ef}\n`);
   });
   const shutdown = () => server.close(() => { dbm.close(); process.exit(0); });
   process.on('SIGINT', shutdown);

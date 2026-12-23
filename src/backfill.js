@@ -4,12 +4,14 @@
 // 因此做一次启动期回填，按 USER_TZ 补成带偏移的 ISO，并记录幂等标记。
 const dbm = require('./db');
 const { db } = dbm;
-const { cfg, wallToIso } = require('./config');
+const { cfg, wallToIso, localDateStr } = require('./config');
 const keyword = require('./keyword');
+const stateMachine = require('./state-machine');
 
 const NAIVE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?$/; // 无 Z、无 ±HH:MM
 const FLAG = 'backfill:msg_time_offset@1';
 const KEYWORD_FLAG = 'backfill:keyword_cleaned@1';
+const ENROLL_OPEN_FLAG = 'backfill:enroll_open_tasks_today@1';
 
 function isNaive(v) {
   if (v === null || v === undefined) return false;
@@ -71,4 +73,20 @@ function runKeywordOnce() {
   return result;
 }
 
-module.exports = { normalizeMsgTimes, runOnce, normalizeKeywords, runKeywordOnce, isNaive, FLAG, KEYWORD_FLAG };
+// 一次性转换：升级前已有当天工作日时，把仍在处理中的任务补入当天工作日志。
+// 后续日期由 openWorkday 自动纳入；这里只执行一次，避免重启后重新加入用户已手工移出的任务。
+function runEnrollOpenTasksOnce() {
+  const handle = db();
+  handle.exec('CREATE TABLE IF NOT EXISTS dwq_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  if (handle.prepare('SELECT 1 AS x FROM dwq_meta WHERE key = ?').get(ENROLL_OPEN_FLAG)) return { skipped: true };
+  const now = new Date();
+  const result = stateMachine.enrollOpenTasks(localDateStr(now), now);
+  handle.prepare('INSERT INTO dwq_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value')
+    .run(ENROLL_OPEN_FLAG, JSON.stringify({ ...result, at: now.toISOString() }));
+  return result;
+}
+
+module.exports = {
+  normalizeMsgTimes, runOnce, normalizeKeywords, runKeywordOnce, runEnrollOpenTasksOnce,
+  isNaive, FLAG, KEYWORD_FLAG, ENROLL_OPEN_FLAG,
+};

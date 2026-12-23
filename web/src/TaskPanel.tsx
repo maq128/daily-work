@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime } from './format';
 import type { QueueItem, TaskStatus, TaskSummary } from './types';
@@ -60,7 +60,12 @@ export function TaskPanel({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
-  const [manualEnterToday, setManualEnterToday] = useState(false);
+  const [manualEnterToday, setManualEnterToday] = useState(true);
+  const manualTitleRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (manualOpen) manualTitleRef.current?.focus();
+  }, [manualOpen]);
 
   const openConvert = (item: QueueItem) => {
     setConvertingId(item.openMessageId);
@@ -85,36 +90,42 @@ export function TaskPanel({
     const id = await onCreateManual({
       title: manualTitle.trim(),
       note: manualNote.trim() ? manualNote : null,
-      enterToday: manualEnterToday,
+      enterToday: hasWorkday && manualEnterToday,
     });
     if (id) {
       setManualOpen(false);
       setManualTitle('');
       setManualNote('');
-      setManualEnterToday(false);
+      setManualEnterToday(true);
     }
+  };
+
+  const toggleManual = () => {
+    if (!manualOpen) setManualEnterToday(true);
+    setManualOpen(!manualOpen);
   };
 
   return (
     <section className="panel task-panel" aria-label="任务列表">
       <div className="panel-heading-actions">
-        <button type="button" className="mini-action primary" onClick={() => setManualOpen((value) => !value)}>
+        <button type="button" className="mini-action primary" onClick={toggleManual}>
           {manualOpen ? '收起' : '新建任务'}
         </button>
       </div>
 
       {manualOpen && (
         <form className="manual-task-form" aria-label="新建任务" onSubmit={(event) => void submitManual(event)}>
-          <label>
+          <label className="manual-title-field">
             <span>任务标题</span>
             <input
+              ref={manualTitleRef}
               value={manualTitle}
               onChange={(event) => setManualTitle(event.target.value)}
               placeholder="例如：整理本周待跟进事项"
               required
             />
           </label>
-          <label>
+          <label className="manual-note-field">
             <span>备注</span>
             <input
               value={manualNote}

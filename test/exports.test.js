@@ -9,7 +9,7 @@ const EXPECT = {
   '../src/db': ['db', 'open', 'migrate', 'tx', 'integrityCheck', 'close'],
   '../src/config': ['cfg', 'localDateStr', 'todayLocal', 'nowIso', 'utcOffsetMinutes', 'wallToIso'],
   '../src/state-machine': ['createTask', 'setTitle', 'setStatus', 'enterWorkday', 'complete', 'hold',
-    'deleteWorkLog', 'openWorkday', 'board', 'detail', 'openSession', 'byId'],
+    'deleteWorkLog', 'openWorkday', 'enrollOpenTasks', 'board', 'detail', 'openSession', 'byId'],
   '../src/inbox': ['ingestBundle', 'queue', 'convert', 'markFavoriteCleared', 'ignore', 'upsertChatMessage'],
   '../src/keyword': ['extract', 'candidates', 'normalize'],
   '../src/collector': ['fetchInbox', 'cancelFavorite', 'probe', 'run', 'runText', 'resolveBin', 'resetSpawnMode'],

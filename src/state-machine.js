@@ -74,7 +74,7 @@ function enterWorkday(taskId, workDate = localDateStr(new Date()), at = new Date
       fail('NO_WORKDAY', '当天尚未开工，请先点「开工」');
     }
     const hadOpen = Boolean(openSession(taskId));
-    // I2：仅当不存在未配对时段时才开新段 → 同日重复排入幂等、跨天延续不重复开段
+    // I2：仅当不存在未配对时段时才开新段 → 同日重复排入幂等、跨天自动排入不重复开段
     if (!hadOpen) {
       db().prepare('INSERT INTO session (id, task_id, start_at, created_at) VALUES (?, ?, ?, ?)').run(uuid(), taskId, ts, ts);
     }
@@ -149,12 +149,40 @@ function setStatus(taskId, status, at = new Date()) {
   });
 }
 
-// 开工（FR-B5），幂等
+function enrollOpenTasksInWorkday(workDate, at = new Date()) {
+  const ts = iso(at);
+  const workday = db().prepare('SELECT 1 AS x FROM workday WHERE work_date = ?').get(workDate);
+  if (!workday) return { workDate, scanned: 0, inserted: 0, skipped: true };
+  const before = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE work_date = ?').get(workDate).n;
+  const openRows = db().prepare(
+    `SELECT t.id AS task_id
+       FROM session s JOIN task t ON t.id = s.task_id
+      WHERE s.end_at IS NULL
+      ORDER BY s.start_at ASC`
+  ).all();
+  const insert = db().prepare(
+    `INSERT INTO work_log (id, task_id, work_date, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (task_id, work_date) DO NOTHING`
+  );
+  for (const row of openRows) insert.run(uuid(), row.task_id, workDate, ts);
+  const after = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE work_date = ?').get(workDate).n;
+  return { workDate, scanned: openRows.length, inserted: after - before };
+}
+
+function enrollOpenTasks(workDate = localDateStr(new Date()), at = new Date()) {
+  return tx(() => enrollOpenTasksInWorkday(workDate, at));
+}
+
+// 开工（FR-B5），幂等；当天首次开工时自动纳入所有仍在处理中的任务。
 function openWorkday(workDate = localDateStr(new Date()), at = new Date()) {
   const ts = iso(at);
   return tx(() => {
+    const existing = db().prepare('SELECT * FROM workday WHERE work_date = ?').get(workDate);
+    if (existing) return existing;
     db().prepare('INSERT INTO workday (id, work_date, open_at) VALUES (?, ?, ?) ON CONFLICT (work_date) DO NOTHING')
       .run(uuid(), workDate, ts);
+    enrollOpenTasksInWorkday(workDate, at);
     return db().prepare('SELECT * FROM workday WHERE work_date = ?').get(workDate);
   });
 }
@@ -259,7 +287,7 @@ function sortWorkdayItems(items) {
   });
 }
 
-// 今日视图（FR-B6）：已排入项 ∪ 延续项；延续项不新建 work_log 行，也不重复开段
+// 今日视图：跨天未结束任务已在开工时自动排入当天，这里只返回当天工作日志。
 function board({ today = localDateStr(new Date()) } = {}) {
   return tx(() => {
     const items = db().prepare(
@@ -270,21 +298,10 @@ function board({ today = localDateStr(new Date()) } = {}) {
     ).all(today);
     const wd = db().prepare('SELECT * FROM workday WHERE work_date = ?').get(today) || null;
     const counts = db().prepare('SELECT status, COUNT(*) AS n FROM task GROUP BY status').all();
-    let carried = [];
-    if (wd) {
-      const openRows = db().prepare(
-        `SELECT t.*, s.start_at AS open_start_at, s.id AS open_session_id
-           FROM session s JOIN task t ON t.id = s.task_id
-          WHERE s.end_at IS NULL
-          ORDER BY s.start_at ASC`
-      ).all();
-      carried = openRows.filter((r) => localDateStr(r.open_start_at) !== today);
-    }
     return {
       today,
       hasWorkday: Boolean(wd),
       items: sortWorkdayItems(items.map((r) => shapeTask(r))),
-      carried: carried.map((r) => shapeTask(r, { carriedFrom: localDateStr(r.open_start_at), startedAt: r.open_start_at })),
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
     };
   });
@@ -356,5 +373,5 @@ function detail(taskId) {
 
 module.exports = {
   STATES, createTask, setTitle, setStatus, updateTask, enterWorkday, complete, hold,
-  deleteWorkLog, openWorkday, board, listTasks, listWorkdays, detail, openSession, byId, primaryMessage,
+  deleteWorkLog, openWorkday, enrollOpenTasks, board, listTasks, listWorkdays, detail, openSession, byId, primaryMessage,
 };

@@ -118,29 +118,44 @@ test('解除引用（跨天场景）· 段不是当天开的就保留（FR-B4 �
   assert.equal(sm.openSession(t.id).start_at, '2026-12-26T01:00:00.000Z', '开始时间保持原值');
 });
 
-test('跨天延续 · 保持未配对段且不重复开段，归属最近已开工日（FR-B6）', () => {
-  const t = mk('跨天延续');
-  sm.openWorkday('2026-12-20', D('2026-12-20T00:30:00Z'));
-  sm.enterWorkday(t.id, '2026-12-20', D('2026-12-20T01:00:00Z'));
-  sm.openWorkday('2026-12-21', D('2026-12-21T00:20:00Z'));
+test('跨天自动排入今天 · 保持未配对段且不重复开段', () => {
+  const t = mk('跨天自动排入');
+  sm.openWorkday('2027-01-20', D('2027-01-20T00:30:00Z'));
+  sm.enterWorkday(t.id, '2027-01-20', D('2027-01-20T01:00:00Z'));
+  sm.openWorkday('2027-01-21', D('2027-01-21T00:20:00Z'));
 
-  const b = sm.board({ today: '2026-12-21' });
+  const b = sm.board({ today: '2027-01-21' });
   assert.equal(b.hasWorkday, true);
-  assert.equal(b.items.some((x) => x.id === t.id), false, '12-21 未显式排入 → 不凭空生成 work_log 行');
-  const carried = b.carried.find((x) => x.id === t.id);
-  assert.ok(carried, '未配对段任务出现在延续项');
-  assert.equal(carried.carriedFrom, '2026-12-20');
-  assert.equal(carried.startedAt, '2026-12-20T01:00:00.000Z', '开始时间保持原值');
-  assert.equal(sessions(t.id).length, 1, '延续不重复开段（I2）');
+  assert.equal(b.items.some((x) => x.id === t.id), true, '新一天开工后自动进入今天的任务列表');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(t.id, '2027-01-21').n, 1, '自动排入只创建一条今天的工作日志');
+  assert.equal(sm.openSession(t.id).start_at, '2027-01-20T01:00:00.000Z', '开始时间保持原值');
+  assert.equal(sessions(t.id).length, 1, '自动排入不重复开段（I2）');
 });
 
-test('未开工时延续项不显示（FR-B5/§14-Q6 默认）', () => {
+test('今天未开工时不会自动排入任务', () => {
   const t = mk('未开工');
-  sm.openWorkday('2026-12-20', D('2026-12-20T00:30:00Z'));
-  sm.enterWorkday(t.id, '2026-12-20', D('2026-12-20T01:00:00Z'));
-  const b = sm.board({ today: '2026-12-23' });
+  sm.openWorkday('2027-02-20', D('2027-02-20T00:30:00Z'));
+  sm.enterWorkday(t.id, '2027-02-20', D('2027-02-20T01:00:00Z'));
+  const b = sm.board({ today: '2027-02-23' });
   assert.equal(b.hasWorkday, false);
-  assert.equal(b.carried.length, 0);
+  assert.equal(b.items.some((x) => x.id === t.id), false);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(t.id, '2027-02-23').n, 0);
+});
+
+test('同一天重复开工不会把已移出的处理中任务再次排入', () => {
+  const t = mk('移出后不重排');
+  sm.openWorkday('2027-03-29', D('2027-03-29T00:20:00Z'));
+  sm.enterWorkday(t.id, '2027-03-29', D('2027-03-29T01:00:00Z'));
+  sm.openWorkday('2027-03-30', D('2027-03-30T00:20:00Z'));
+  const log = dbm.db().prepare('SELECT id FROM work_log WHERE task_id = ? AND work_date = ?').get(t.id, '2027-03-30');
+  const removed = sm.deleteWorkLog(log.id, D('2027-03-30T02:00:00Z'));
+  assert.equal(removed.sessionDeleted, false);
+  assert.equal(sm.byId(t.id).status, 'doing');
+  sm.openWorkday('2027-03-30', D('2027-03-30T03:00:00Z'));
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(t.id, '2027-03-30').n, 0, '重复开工只返回既有工作日，不再自动补入');
 });
 
 test('setStatus 派生一致性 · doing 只能由排入今天产生（I1）', () => {

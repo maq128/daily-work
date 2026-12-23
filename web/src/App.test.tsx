@@ -99,7 +99,6 @@ function makeState(): MockState {
       today: TODAY,
       hasWorkday: false,
       items: [],
-      carried: [],
       counts: { todo: 1, doing: 0, done: 0, hold: 0 },
       queue: [initialQueue()],
       queueCount: 1,
@@ -558,6 +557,7 @@ describe('M2 三面板交互', () => {
   });
 
   it('支持手动创建纯文本任务并显示详情', async () => {
+    state.board.hasWorkday = true;
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
@@ -571,14 +571,16 @@ describe('M2 三面板交互', () => {
     expect(buttonRow).not.toBeNull();
     expect(buttonRow!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await user.type(within(form).getByLabelText('任务标题'), '整理纯文本任务');
-    await user.type(within(form).getByLabelText('备注'), '无消息引用');
-    await user.click(within(form).getByRole('button', { name: '创建任务' }));
+    const titleInput = within(form).getByLabelText('任务标题');
+    expect(titleInput).toHaveFocus();
+    expect(within(form).getByRole('checkbox', { name: '创建后立即排入今天' })).toBeChecked();
+    await user.type(titleInput, '整理纯文本任务');
+    await user.type(within(form).getByLabelText('备注'), '无消息引用{enter}');
     await findDetailTitle('整理纯文本任务');
     expect(screen.getByText('手动任务')).toBeInTheDocument();
     expect(within(screen.getByLabelText('任务详情')).getByLabelText('任务备注')).toHaveValue('无消息引用');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
-    expect(create?.body).toEqual({ title: '整理纯文本任务', note: '无消息引用', enterToday: false });
+    expect(create?.body).toEqual({ title: '整理纯文本任务', note: '无消息引用', enterToday: true });
   });
 
   it('切换页签和折叠工作日时持久化视图状态', async () => {
@@ -593,7 +595,14 @@ describe('M2 三面板交互', () => {
 
     const workdayPanel = screen.getByLabelText('每日任务情况');
     const dateButton = await within(workdayPanel).findByRole('button', { name: /2026-12-22/ });
+    const todayDrawer = dateButton.closest<HTMLElement>('.day-drawer');
+    expect(todayDrawer).not.toBeNull();
+    expect(todayDrawer).toHaveClass('today');
+    expect(within(todayDrawer!).getByText('今天')).toBeInTheDocument();
     await user.click(dateButton);
+    expect(dateButton).toHaveAttribute('aria-expanded', 'false');
+    expect(todayDrawer).toHaveClass('today');
+    expect(within(todayDrawer!).getByText('今天')).toBeInTheDocument();
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'PUT' && Object.prototype.hasOwnProperty.call(call.body ?? {}, 'bOpenDate')
     ))).toBe(true));

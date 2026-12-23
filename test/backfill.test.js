@@ -13,6 +13,8 @@ process.env.DATA_DIR = tmp;
 
 const dbm = require('../src/db');
 const backfill = require('../src/backfill');
+const { localDateStr } = require('../src/config');
+const stateMachine = require('../src/state-machine');
 dbm.migrate();
 
 function insertMsg(id, t) {
@@ -77,6 +79,25 @@ test('已有消息按正文清洗规则回填定位词，并保持幂等', () =>
   const r2 = backfill.runKeywordOnce();
   assert.equal(r2.skipped, true);
   assert.equal(backfill.normalizeKeywords().changed, 0);
+});
+
+test('一次性把升级前仍在处理中的任务补入当前已开工的工作日', () => {
+  const now = new Date();
+  const today = localDateStr(now);
+  dbm.db().prepare('INSERT INTO workday (id, work_date, open_at) VALUES (?, ?, ?)')
+    .run('wd-enroll-backfill', today, now.toISOString());
+  const task = stateMachine.createTask({ title: '待转换处理中任务', status: 'doing', at: now });
+  const first = backfill.runEnrollOpenTasksOnce();
+  assert.ok(first.inserted >= 1);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(task.id, today).n, 1);
+  dbm.db().prepare('DELETE FROM work_log WHERE task_id = ? AND work_date = ?').run(task.id, today);
+  const second = backfill.runEnrollOpenTasksOnce();
+  assert.equal(second.skipped, true);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(task.id, today).n, 0, '一次性转换不得在后续启动时重新加入已移出的任务');
+  const meta = dbm.db().prepare('SELECT value FROM dwq_meta WHERE key = ?').get(backfill.ENROLL_OPEN_FLAG);
+  assert.ok(meta && JSON.parse(meta.value).at);
 });
 
 test('teardown', () => { dbm.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });

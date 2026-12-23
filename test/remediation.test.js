@@ -14,14 +14,17 @@ const sm = require('../src/state-machine');
 const inbox = require('../src/inbox');
 dbm.migrate();
 
-test('本地午夜开工的任务不会同时出现在今日项和延续项', () => {
-  const at = new Date('2026-12-21T16:30:00.000Z'); // 上海 2026-12-22 00:30
-  sm.openWorkday('2026-12-22', at);
-  const t = sm.createTask({ title: '午夜任务', at });
-  sm.enterWorkday(t.id, '2026-12-22', at);
+test('跨过本地午夜后开工，处理中任务自动排入今天且只保留一个未结束时段', () => {
+  const beforeMidnight = new Date('2026-12-21T15:30:00.000Z'); // 上海 2026-12-21 23:30
+  const afterMidnight = new Date('2026-12-21T16:30:00.000Z');  // 上海 2026-12-22 00:30
+  sm.openWorkday('2026-12-21', beforeMidnight);
+  const t = sm.createTask({ title: '午夜任务', at: beforeMidnight });
+  sm.enterWorkday(t.id, '2026-12-21', beforeMidnight);
+  sm.openWorkday('2026-12-22', afterMidnight);
   const board = sm.board({ today: '2026-12-22' });
   assert.equal(board.items.some((x) => x.id === t.id), true);
-  assert.equal(board.carried.some((x) => x.id === t.id), false);
+  assert.equal(sm.detail(t.id).sessions.filter((x) => x.open).length, 1);
+  assert.deepEqual(sm.detail(t.id).workLogs.map((x) => x.workDate).sort(), ['2026-12-21', '2026-12-22']);
 });
 
 test('自动清洗定位词在共享消息的任务间保持一致，重复采集结果稳定', () => {
