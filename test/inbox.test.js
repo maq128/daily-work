@@ -124,6 +124,12 @@ test('忽略条目（FR-D4）', () => {
   assert.equal(inbox.queue().some((x) => x.openMessageId === 'msgCCC=='), false);
 });
 
+test('默认标题按清洗结果最多截取 40 个字符', () => {
+  const exact = '标'.repeat(40);
+  assert.equal(inbox.suggestTitle(exact), exact);
+  assert.equal(inbox.suggestTitle('标'.repeat(41)), `${exact}…`);
+});
+
 test('§10.4.2 · 分页不完整时不得推断"消失"', () => {
   const mk = (mid, text) => ({
     favorites: [{ openMessageId: mid, openConversationId: 'cidEEE==', tagCode: 'assetCateTagUntagged' }],

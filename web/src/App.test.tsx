@@ -442,11 +442,15 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: '转为任务' }));
-    const convertTitle = within(taskPanel).getByLabelText('任务标题');
+    const convertTitle = within(taskPanel).getByLabelText('任务标题') as HTMLInputElement;
+    expect(convertTitle).toHaveFocus();
+    expect(convertTitle.selectionStart).toBe(0);
+    expect(convertTitle.selectionEnd).toBe(convertTitle.value.length);
     await user.clear(convertTitle);
     await user.type(convertTitle, '新任务');
     await user.click(within(taskPanel).getByLabelText('保留钉钉收藏'));
-    await user.click(within(taskPanel).getByRole('button', { name: '确认创建' }));
+    await user.click(convertTitle);
+    await user.type(convertTitle, '{enter}');
 
     await findDetailTitle('新任务');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');

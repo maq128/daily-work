@@ -92,6 +92,7 @@ export function TaskPanel({
   const [convertTitle, setConvertTitle] = useState('');
   const [convertEnterToday, setConvertEnterToday] = useState(false);
   const [convertKeepFavorite, setConvertKeepFavorite] = useState(false);
+  const convertTitleRef = useRef<HTMLInputElement>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
@@ -107,6 +108,13 @@ export function TaskPanel({
   }, [manualOpen]);
 
   useEffect(() => {
+    if (convertingId) {
+      convertTitleRef.current?.focus();
+      convertTitleRef.current?.select();
+    }
+  }, [convertingId]);
+
+  useEffect(() => {
     if (deleteTarget) deleteConfirmRef.current?.focus();
   }, [deleteTarget]);
 
@@ -118,6 +126,7 @@ export function TaskPanel({
   };
 
   const submitConvert = async (item: QueueItem) => {
+    if (actionBusy === `convert:${item.openMessageId}`) return;
     const id = await onConvert({
       openMessageId: item.openMessageId,
       title: convertTitle.trim() || undefined,
@@ -339,10 +348,18 @@ export function TaskPanel({
                 className="queue-item"
               >
                 {convertingId === item.openMessageId ? (
-                  <div className="convert-form">
+                  <form
+                    className="convert-form"
+                    aria-label="转为任务"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      void submitConvert(item);
+                    }}
+                  >
                     <label>
                       <span>任务标题</span>
                       <input
+                        ref={convertTitleRef}
                         value={convertTitle}
                         onChange={(event) => setConvertTitle(event.target.value)}
                         placeholder="任务标题"
@@ -367,10 +384,9 @@ export function TaskPanel({
                     </label>
                     <div className="convert-actions">
                       <button
-                        type="button"
+                        type="submit"
                         className="mini-action primary"
                         disabled={actionBusy === `convert:${item.openMessageId}`}
-                        onClick={() => void submitConvert(item)}
                       >
                         {actionBusy === `convert:${item.openMessageId}` ? '创建中…' : '确认创建'}
                       </button>
@@ -378,7 +394,7 @@ export function TaskPanel({
                         取消
                       </button>
                     </div>
-                  </div>
+                  </form>
                 ) : (
                   <div className="queue-actions">
                     <button type="button" className="mini-action primary" onClick={() => openConvert(item)}>

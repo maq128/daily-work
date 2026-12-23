@@ -206,7 +206,7 @@ function alternativesFor(text, chosen) {
 function suggestTitle(text) {
   const clean = keyword.normalize(text);
   if (!clean) return null;
-  return clean.length > 26 ? clean.slice(0, 26) + '…' : clean;
+  return clean.length > 40 ? clean.slice(0, 40) + '…' : clean;
 }
 
 // 转为任务（FR-D3/D11/D15）；返回 needsFavoriteCancel 交给调用方执行取消收藏
