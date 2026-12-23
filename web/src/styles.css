@@ -337,7 +337,9 @@ button {
 .panel-heading-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 7px;
+  margin-bottom: 9px;
 }
 
 .manual-task-form {

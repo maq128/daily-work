@@ -562,8 +562,15 @@ describe('M2 三面板交互', () => {
     render(<App />);
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
-    await user.click(within(taskPanel).getByRole('button', { name: '新建任务' }));
+    expect(within(taskPanel).queryByText(/\d+\s*项/)).not.toBeInTheDocument();
+    const newTaskButton = within(taskPanel).getByRole('button', { name: '新建任务' });
+    await user.click(newTaskButton);
     const form = screen.getByRole('form', { name: '新建任务' });
+    const heading = within(taskPanel).getByRole('heading', { name: '日常清单' });
+    const buttonRow = newTaskButton.parentElement;
+    expect(buttonRow).not.toBeNull();
+    expect(buttonRow!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.type(within(form).getByLabelText('任务标题'), '整理纯文本任务');
     await user.type(within(form).getByLabelText('备注'), '无消息引用');
     await user.click(within(form).getByRole('button', { name: '创建任务' }));

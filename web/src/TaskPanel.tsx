@@ -97,16 +97,53 @@ export function TaskPanel({
 
   return (
     <section className="panel task-panel" aria-label="任务列表">
+      <div className="panel-heading-actions">
+        <button type="button" className="mini-action primary" onClick={() => setManualOpen((value) => !value)}>
+          {manualOpen ? '收起' : '新建任务'}
+        </button>
+      </div>
+
+      {manualOpen && (
+        <form className="manual-task-form" aria-label="新建任务" onSubmit={(event) => void submitManual(event)}>
+          <label>
+            <span>任务标题</span>
+            <input
+              value={manualTitle}
+              onChange={(event) => setManualTitle(event.target.value)}
+              placeholder="例如：整理本周待跟进事项"
+              required
+            />
+          </label>
+          <label>
+            <span>备注</span>
+            <input
+              value={manualNote}
+              onChange={(event) => setManualNote(event.target.value)}
+              placeholder="可选"
+            />
+          </label>
+          <label className="check-row">
+            <input
+              type="checkbox"
+              checked={manualEnterToday}
+              disabled={!hasWorkday}
+              onChange={(event) => setManualEnterToday(event.target.checked)}
+            />
+            <span>{hasWorkday ? '创建后立即排入今天' : '今天尚未开工'}</span>
+          </label>
+          <div className="convert-actions">
+            <button type="submit" className="mini-action primary" disabled={actionBusy === 'create-manual'}>
+              {actionBusy === 'create-manual' ? '创建中…' : '创建任务'}
+            </button>
+            <button type="button" className="mini-action" onClick={() => setManualOpen(false)}>取消</button>
+          </div>
+        </form>
+      )}
+
       <div className="panel-heading">
         <div>
           <p className="eyebrow">任务</p>
           <h1>日常清单</h1>
-        </div>
-        <div className="panel-heading-actions">
-          <button type="button" className="mini-action primary" onClick={() => setManualOpen((value) => !value)}>
-            {manualOpen ? '收起' : '新建任务'}
-          </button>
-          <span className="muted-count">{tasks.length} 项</span>
         </div>
       </div>
 
@@ -147,43 +184,6 @@ export function TaskPanel({
           <option value="created">创建时间</option>
         </select>
       </div>
-
-      {manualOpen && (
-        <form className="manual-task-form" aria-label="新建任务" onSubmit={(event) => void submitManual(event)}>
-          <label>
-            <span>任务标题</span>
-            <input
-              value={manualTitle}
-              onChange={(event) => setManualTitle(event.target.value)}
-              placeholder="例如：整理本周待跟进事项"
-              required
-            />
-          </label>
-          <label>
-            <span>备注</span>
-            <input
-              value={manualNote}
-              onChange={(event) => setManualNote(event.target.value)}
-              placeholder="可选"
-            />
-          </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={manualEnterToday}
-              disabled={!hasWorkday}
-              onChange={(event) => setManualEnterToday(event.target.checked)}
-            />
-            <span>{hasWorkday ? '创建后立即排入今天' : '今天尚未开工'}</span>
-          </label>
-          <div className="convert-actions">
-            <button type="submit" className="mini-action primary" disabled={actionBusy === 'create-manual'}>
-              {actionBusy === 'create-manual' ? '创建中…' : '创建任务'}
-            </button>
-            <button type="button" className="mini-action" onClick={() => setManualOpen(false)}>取消</button>
-          </div>
-        </form>
-      )}
 
       <div className="task-list" aria-busy={loading}>
         {loading && <div className="empty-state">正在读取任务…</div>}
