@@ -580,9 +580,6 @@ button {
 
 .task-card:hover {
   border-color: #9fbdb8;
-  background: #fbfefd;
-  transform: none;
-  box-shadow: 0 3px 10px rgba(34, 55, 66, 0.08), inset 0 0 0 1px rgba(159, 189, 184, 0.18);
 }
 
 .task-card.focused {
@@ -593,8 +590,6 @@ button {
 
 .task-card.focused:hover {
   border-color: #d59f4f;
-  background: #fffdf8;
-  box-shadow: 0 3px 10px rgba(120, 78, 20, 0.1), inset 0 0 0 1px rgba(213, 159, 79, 0.2);
 }
 
 .task-card-main {
@@ -829,8 +824,6 @@ button {
 
 .queue-item:hover {
   border-color: #9fbdb8;
-  background: #fbfefd;
-  box-shadow: 0 3px 10px rgba(34, 55, 66, 0.07);
 }
 
 .queue-actions,
