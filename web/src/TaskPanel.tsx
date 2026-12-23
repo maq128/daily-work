@@ -195,6 +195,7 @@ export function TaskPanel({
               ref={manualTitleRef}
               value={manualTitle}
               onChange={(event) => setManualTitle(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Escape') setManualOpen(false); }}
               placeholder="例如：整理本周待跟进事项"
               required
             />
@@ -204,6 +205,7 @@ export function TaskPanel({
             <input
               value={manualNote}
               onChange={(event) => setManualNote(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Escape') setManualOpen(false); }}
               placeholder="可选"
             />
           </label>
@@ -362,6 +364,7 @@ export function TaskPanel({
                         ref={convertTitleRef}
                         value={convertTitle}
                         onChange={(event) => setConvertTitle(event.target.value)}
+                        onKeyDown={(event) => { if (event.key === 'Escape') setConvertingId(null); }}
                         placeholder="任务标题"
                       />
                     </label>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
@@ -95,6 +95,8 @@ export function TaskDetailPanel({
   const [noteDraft, setNoteDraft] = useState('');
   const [statusDraft, setStatusDraft] = useState<TaskStatus>('todo');
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
+  const cancelTitleBlurRef = useRef(false);
+  const cancelNoteBlurRef = useRef(false);
   const { handoffHint, manualKeyword, handoffMessage } = useMessageHandoff(task?.id);
   const closePreview = useCallback(() => setPreviewImage(null), []);
 
@@ -114,6 +116,10 @@ export function TaskDetailPanel({
 
   const saveTitle = async () => {
     if (!task) return;
+    if (cancelTitleBlurRef.current) {
+      cancelTitleBlurRef.current = false;
+      return;
+    }
     const next = titleDraft.trim();
     if (!next) {
       setTitleDraft(task.title);
@@ -125,6 +131,10 @@ export function TaskDetailPanel({
 
   const saveNote = async () => {
     if (!task) return;
+    if (cancelNoteBlurRef.current) {
+      cancelNoteBlurRef.current = false;
+      return;
+    }
     const next = noteDraft.trim() ? noteDraft : null;
     if ((task.note ?? null) === next) return;
     await onUpdateTask(task.id, { note: next });
@@ -172,6 +182,11 @@ export function TaskDetailPanel({
             onKeyDown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
+                event.currentTarget.blur();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelTitleBlurRef.current = true;
+                setTitleDraft(task.title);
                 event.currentTarget.blur();
               }
             }}
@@ -233,6 +248,14 @@ export function TaskDetailPanel({
               rows={Math.max(2, noteDraft.split('\n').length)}
               onChange={(event) => setNoteDraft(event.target.value)}
               onBlur={() => void saveNote()}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  cancelNoteBlurRef.current = true;
+                  setNoteDraft(task.note ?? '');
+                  event.currentTarget.blur();
+                }
+              }}
               placeholder="填写备注…"
             />
           </section>

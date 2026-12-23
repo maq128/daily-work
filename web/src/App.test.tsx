@@ -638,6 +638,38 @@ describe('M2 三面板交互', () => {
     expect(create?.body).toEqual({ title: '整理纯文本任务', note: '无消息引用', enterToday: true });
   });
 
+  it('按 ESC 取消新建、转任务和详情编辑且不提交', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+
+    await user.click(within(taskPanel).getByRole('button', { name: '新建任务' }));
+    const manualTitle = within(taskPanel).getByLabelText('任务标题');
+    await user.type(manualTitle, '临时草稿');
+    await user.keyboard('{Escape}');
+    expect(within(taskPanel).queryByRole('form', { name: '新建任务' })).not.toBeInTheDocument();
+
+    await user.click(within(taskPanel).getByRole('button', { name: '转为任务' }));
+    const convertTitle = within(taskPanel).getByLabelText('任务标题');
+    await user.type(convertTitle, '临时任务');
+    await user.keyboard('{Escape}');
+    expect(within(taskPanel).queryByRole('form', { name: '转为任务' })).not.toBeInTheDocument();
+
+    await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
+    const detailTitle = await findDetailTitle('任务一');
+    await user.type(detailTitle, '改名');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(detailTitle).toHaveValue('任务一'));
+    const note = within(screen.getByLabelText('任务详情')).getByLabelText('任务备注');
+    await user.type(note, '临时备注');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(note).toHaveValue(''));
+
+    expect(state.calls.some((call) => call.method === 'POST' && call.url === '/api/tasks')).toBe(false);
+    expect(state.calls.some((call) => call.method === 'PATCH' && call.url === '/api/tasks/t1')).toBe(false);
+  });
+
   it('彻底删除任务需输入标题二次确认并清空当前详情', async () => {
     const user = userEvent.setup();
     render(<App />);
