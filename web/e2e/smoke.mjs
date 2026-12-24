@@ -39,6 +39,21 @@ function freePort() {
   });
 }
 
+function contrastRatio(foreground, background) {
+  const luminance = (color) => {
+    const channels = (color.match(/\d+/g) || []).slice(0, 3).map(Number).map((value) => {
+      const normalized = value / 255;
+      return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const foregroundLuminance = luminance(foreground);
+  const backgroundLuminance = luminance(background);
+  const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+  const darker = Math.min(foregroundLuminance, backgroundLuminance);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
 async function waitForHealth(base, child) {
   const deadline = Date.now() + 12000;
   while (Date.now() < deadline) {
@@ -135,7 +150,7 @@ try {
 
   await page.goto(base, { waitUntil: 'networkidle' });
   await page.getByRole('heading', { name: '日常清单' }).waitFor();
-  await page.getByText('今日未开工').waitFor();
+  await page.getByRole('button', { name: '开工', exact: true }).waitFor();
   for (const width of [1440, 1200, 1024, 900, 800, 700]) {
     await page.setViewportSize({ width, height: 900 });
     await assertNoHorizontalOverflow(page, `初始布局 ${width}px`);
@@ -146,7 +161,7 @@ try {
   await page.getByText('今日已开工').waitFor();
 
   await page.getByRole('button', { name: '同步收藏' }).click();
-  await page.getByText('stub demo stub marker 待办内容').first().waitFor();
+  await page.getByText('stub demo-stub-marker 待办内容').first().waitFor();
   await page.getByRole('button', { name: '转为任务' }).click();
   await page.getByLabel('任务标题').fill('E2E 任务');
   await page.getByRole('button', { name: '确认创建' }).click();
@@ -213,7 +228,21 @@ try {
 
   const existingPages = new Set(context.pages());
   const snapshotHandoff = detail.locator('.message-card').getByRole('button', { name: '复制定位词并打开原群' });
+  const snapshotTooltip = detail.getByRole('tooltip');
   assert.equal(await snapshotHandoff.count(), 1);
+  await snapshotHandoff.hover();
+  await snapshotTooltip.waitFor({ state: 'visible' });
+  const handoffHoverStyle = await snapshotHandoff.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, backgroundColor: style.backgroundColor };
+  });
+  assert.ok(
+    contrastRatio(handoffHoverStyle.color, handoffHoverStyle.backgroundColor) >= 4.5,
+    `回跳按钮悬停文字对比度不足：${JSON.stringify(handoffHoverStyle)}`,
+  );
+  assert.equal(await detail.getByRole('status').count(), 0);
+  await page.mouse.move(1, 1);
+  await snapshotTooltip.waitFor({ state: 'hidden' });
   await snapshotHandoff.click();
   let popup = null;
   const popupDeadline = Date.now() + 8000;
@@ -222,9 +251,13 @@ try {
     if (!popup) await page.waitForTimeout(100);
   }
   if (!popup) {
-    const hint = await detail.getByRole('status').textContent().catch(() => '');
+    const hint = await snapshotTooltip.textContent().catch(() => '');
     throw new Error(`未打开独立交接窗口：${hint}`);
   }
+  await snapshotHandoff.hover();
+  await snapshotTooltip.waitFor({ state: 'visible' });
+  assert.match(await snapshotTooltip.textContent(), /定位词已复制/);
+  assert.equal(await detail.getByRole('status').count(), 0);
   await page.waitForTimeout(500);
   assert.equal(new URL(page.url()).origin, base, '原应用页面必须保持不动');
   assert.equal(await detail.getByLabel('任务标题').inputValue(), 'E2E 任务已更新');

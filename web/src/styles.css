@@ -1508,29 +1508,60 @@ button {
   line-height: 1.45;
 }
 
-.handoff-hint {
-  margin-top: 10px;
-}
-
 .handoff-manual-copy {
   max-width: 520px;
-}
-
-.handoff-button {
-  color: #fff;
-  background: #236f67;
-  border-color: #236f67;
-}
-
-.handoff-button:hover:not(:disabled) {
-  color: #fff;
-  background: #1b5e57;
-  border-color: #1b5e57;
 }
 
 .message-handoff-button {
   padding: 3px 7px;
   font-size: 9px;
+}
+
+.handoff-tooltip-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.hover-tooltip {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 7px);
+  left: 0;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 48px));
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #263340;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 6px 18px rgba(38, 51, 64, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-2px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+  pointer-events: none;
+}
+
+.hover-tooltip::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 16px;
+  width: 8px;
+  height: 8px;
+  background: #263340;
+  transform: rotate(45deg);
+}
+
+.handoff-tooltip-anchor:hover .hover-tooltip,
+.handoff-tooltip-anchor:focus-within .hover-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
 }
 
 .manual-copy-box {

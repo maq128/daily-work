@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
@@ -52,24 +52,33 @@ function MessageCard({
   message,
   onPreview,
   onHandoff,
+  handoffHint,
 }: {
   message: MessageSnapshot;
   onPreview: (image: PreviewImage) => void;
   onHandoff: (message: MessageSnapshot) => void;
+  handoffHint?: string | null;
 }) {
+  const tooltipId = useId();
   return (
     <article className="message-card">
       <div className="message-meta">
         <div className="message-meta-main">
           <strong>{message.senderName || '未知发送人'}</strong>
           <span>{message.groupTitle || '未知群聊'}</span>
-          <button
-            type="button"
-            className="mini-action primary handoff-button message-handoff-button"
-            onClick={() => onHandoff(message)}
-          >
-            复制定位词并打开原群
-          </button>
+          <div className="handoff-tooltip-anchor">
+            <button
+              type="button"
+              className="mini-action primary message-handoff-button"
+              aria-describedby={tooltipId}
+              onClick={() => onHandoff(message)}
+            >
+              复制定位词并打开原群
+            </button>
+            <div id={tooltipId} className="hover-tooltip" role="tooltip">
+              {handoffHint ?? '复制定位词并在新窗口打开原群，进群后粘贴到搜索框查找原消息。'}
+            </div>
+          </div>
         </div>
         <div className="message-meta-right">
           {!message.sourceValid && <span className="invalid-badge">来源已失效 · 显示快照</span>}
@@ -97,7 +106,7 @@ export function TaskDetailPanel({
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
   const cancelTitleBlurRef = useRef(false);
   const cancelNoteBlurRef = useRef(false);
-  const { handoffHint, manualKeyword, handoffMessage } = useMessageHandoff(task?.id);
+  const { handoffHint, handoffHintMessageId, manualKeyword, handoffMessage } = useMessageHandoff(task?.id);
   const closePreview = useCallback(() => setPreviewImage(null), []);
 
   useEffect(() => {
@@ -220,7 +229,6 @@ export function TaskDetailPanel({
         </div>
       </header>
 
-      {handoffHint && <p className="copy-hint handoff-hint" role="status">{handoffHint}</p>}
       {manualKeyword && (
         <label className="manual-copy-box handoff-manual-copy">
           <span>手动复制定位词</span>
@@ -275,6 +283,7 @@ export function TaskDetailPanel({
                     message={message}
                     onPreview={setPreviewImage}
                     onHandoff={(selected) => void handoffMessage(selected)}
+                    handoffHint={handoffHintMessageId === message.openMessageId ? handoffHint : null}
                   />
                 ))}
               </div>

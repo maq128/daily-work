@@ -500,6 +500,9 @@ describe('M2 三面板交互', () => {
       await findDetailTitle('任务一');
       const detail = screen.getByLabelText('任务详情');
       const handoffButton = within(detail).getByRole('button', { name: '复制定位词并打开原群' });
+      const tooltip = document.getElementById(handoffButton.getAttribute('aria-describedby') ?? '');
+      expect(tooltip).toHaveAttribute('role', 'tooltip');
+      expect(tooltip).toHaveTextContent('进群后粘贴到搜索框查找原消息');
       const groupName = within(detail).getByText('示例群');
       expect(groupName.compareDocumentPosition(handoffButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(handoffButton.closest('.message-card')).not.toBeNull();
@@ -507,7 +510,8 @@ describe('M2 三面板交互', () => {
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
       expect(openSpy).toHaveBeenCalledWith('about:blank', 'dwq-dingtalk-handoff', expect.stringContaining('popup=yes'));
       expect(fakePopup.location.href).toBe('/go/msg-1%3D%3D');
-      expect(await screen.findByRole('status')).toHaveTextContent('原应用页面保持不变');
+      await waitFor(() => expect(tooltip).toHaveTextContent('原应用页面保持不变'));
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
     } finally {
       cancelHandoffClose();
       openSpy.mockRestore();
