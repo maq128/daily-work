@@ -171,6 +171,144 @@ try {
   assert.equal(await titleInput.inputValue(), 'E2E 任务');
   assert.equal(await page.locator('.task-panel .focus-badge').count(), 0);
   assert.equal(await detail.locator('.message-keyword').count(), 0);
+
+  await detail.getByRole('button', { name: '添加标签' }).click();
+  let tagEditor = detail.getByRole('group', { name: '编辑任务标签' });
+  const newTagInput = tagEditor.getByLabel('新增标签');
+  await newTagInput.fill('前端');
+  await newTagInput.press('Enter');
+  await newTagInput.fill('紧急');
+  await newTagInput.press('Enter');
+  await tagEditor.getByRole('button', { name: '保存' }).click();
+  await tagEditor.waitFor({ state: 'detached' });
+  assert.deepEqual(await detail.locator('.task-tag-display .task-tag').allTextContents(), ['前端', '紧急']);
+  assert.deepEqual(await page.locator('.task-panel .task-card .task-tag').allTextContents(), ['前端', '紧急']);
+  assert.equal(await detail.locator('.task-tag-display .task-tag').first().evaluate((element) => getComputedStyle(element).borderRadius), '5px');
+  assert.equal(await page.locator('.task-panel .task-card .task-tag').first().evaluate((element) => getComputedStyle(element).borderRadius), '5px');
+  assert.match(
+    await detail.locator('.task-tag-display .task-tag').first().evaluate((element) => getComputedStyle(element).boxShadow),
+    / 2px 2px 3px/,
+  );
+
+  await detail.locator('.task-tag-display').getByRole('button', { name: '前端' }).click();
+  tagEditor = detail.getByRole('group', { name: '编辑任务标签' });
+  await tagEditor.getByRole('button', { name: '删除标签 前端' }).click();
+  const persistedDeleteDialog = page.getByRole('dialog', { name: '删除标签？' });
+  await persistedDeleteDialog.waitFor();
+  await persistedDeleteDialog.getByRole('button', { name: '取消' }).click();
+  await persistedDeleteDialog.waitFor({ state: 'detached' });
+
+  const unsavedInput = tagEditor.getByLabel('新增标签');
+  await unsavedInput.fill('临时');
+  await unsavedInput.press('Enter');
+  await page.waitForTimeout(150);
+  const persistedChipStyle = await tagEditor.locator('.tag-editor-chip').nth(0).evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      backgroundColor: style.backgroundColor,
+      borderStyle: style.borderTopStyle,
+      borderRadius: style.borderRadius,
+      boxShadow: style.boxShadow,
+    };
+  });
+  const unsavedChip = tagEditor.locator('.tag-editor-chip.unsaved');
+  const unsavedChipStyle = await unsavedChip.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, backgroundColor: style.backgroundColor, borderStyle: style.borderTopStyle };
+  });
+  const persistedRgb = persistedChipStyle.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  const unsavedRgb = unsavedChipStyle.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  assert.equal(persistedChipStyle.borderStyle, 'solid');
+  assert.equal(persistedChipStyle.borderRadius, '5px');
+  assert.match(persistedChipStyle.boxShadow, / 2px 2px 3px/);
+  assert.equal(unsavedChipStyle.borderStyle, 'dashed');
+  assert.ok(unsavedRgb.every((channel, index) => channel >= persistedRgb[index]));
+  assert.ok(unsavedRgb.some((channel, index) => channel > persistedRgb[index]));
+  assert.ok(contrastRatio(unsavedChipStyle.color, unsavedChipStyle.backgroundColor) >= 4.5);
+
+  await tagEditor.getByRole('button', { name: '临时', exact: true }).click();
+  await page.waitForTimeout(150);
+  const unsavedUnselectedStyle = await unsavedChip.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { backgroundColor: style.backgroundColor, borderColor: style.borderTopColor, borderStyle: style.borderTopStyle };
+  });
+  assert.equal(unsavedUnselectedStyle.borderStyle, 'dashed');
+  assert.ok(contrastRatio(unsavedUnselectedStyle.borderColor, unsavedUnselectedStyle.backgroundColor) >= 3);
+  await tagEditor.getByRole('button', { name: '临时', exact: true }).click();
+
+  const deleteTemporary = tagEditor.getByRole('button', { name: '删除标签 临时' });
+  const deleteIdleStyle = await deleteTemporary.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      color: style.color,
+      backgroundColor: style.backgroundColor,
+      display: style.display,
+      alignItems: style.alignItems,
+      justifyContent: style.justifyContent,
+      padding: style.padding,
+    };
+  });
+  await deleteTemporary.hover();
+  await page.waitForTimeout(150);
+  const deleteHoverStyle = await deleteTemporary.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, backgroundColor: style.backgroundColor };
+  });
+  assert.notEqual(deleteHoverStyle.backgroundColor, deleteIdleStyle.backgroundColor);
+  assert.notEqual(deleteHoverStyle.color, deleteIdleStyle.color);
+  assert.equal(deleteIdleStyle.display, 'flex');
+  assert.equal(deleteIdleStyle.alignItems, 'center');
+  assert.equal(deleteIdleStyle.justifyContent, 'center');
+  assert.equal(deleteIdleStyle.padding, '0px');
+  await deleteTemporary.click();
+  assert.equal(await page.getByRole('dialog', { name: '删除标签？' }).count(), 0);
+  await page.waitForFunction(() => !document.querySelector('.tag-editor-chip.unsaved'));
+  const editorTags = tagEditor.locator('.tag-editor-chip');
+  const draggedTag = editorTags.nth(1);
+  assert.equal(await draggedTag.evaluate((element) => getComputedStyle(element).cursor), 'pointer');
+  assert.equal(await draggedTag.getAttribute('draggable'), null);
+  const draggedBox = await draggedTag.boundingBox();
+  const targetBox = await editorTags.nth(0).boundingBox();
+  assert.ok(draggedBox && targetBox);
+  const dragY = draggedBox.y + draggedBox.height / 2;
+  await page.mouse.move(draggedBox.x + draggedBox.width / 2, dragY);
+  await page.mouse.down();
+  await page.mouse.move(draggedBox.x + draggedBox.width / 2 - 6, dragY, { steps: 2 });
+  await page.waitForFunction(() => Boolean(document.querySelector('.tag-editor-chip.dragging')));
+  const dragPreview = page.locator('.tag-drag-preview');
+  await dragPreview.waitFor();
+  assert.equal(await dragPreview.textContent(), '紧急');
+  const previewStyle = await dragPreview.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { position: style.position, boxShadow: style.boxShadow, borderRadius: style.borderRadius };
+  });
+  assert.equal(previewStyle.position, 'fixed');
+  assert.equal(previewStyle.borderRadius, '5px');
+  assert.notEqual(previewStyle.boxShadow, 'none');
+  assert.equal(await page.locator('.tag-editor-chip.dragging').evaluate((element) => getComputedStyle(element).cursor), 'grabbing');
+  await page.mouse.move(targetBox.x + 2, dragY, { steps: 5 });
+  await page.waitForFunction(() => (
+    document.querySelectorAll('.tag-editor-toggle')[0]?.textContent === '紧急'
+  ));
+  assert.deepEqual(await tagEditor.locator('.tag-editor-toggle').allTextContents(), ['紧急', '前端']);
+  const previewBox = await dragPreview.boundingBox();
+  assert.ok(previewBox);
+  assert.ok(previewBox.x <= targetBox.x + 2 && previewBox.x + previewBox.width >= targetBox.x + 2);
+  assert.ok(previewBox.y <= dragY && previewBox.y + previewBox.height >= dragY);
+  await page.mouse.up();
+  await page.waitForFunction(() => (
+    !document.querySelector('.tag-editor-chip.dragging')
+    && !document.body.classList.contains('tag-dragging')
+    && !document.querySelector('.tag-drag-preview')
+  ));
+  for (const pressed of await tagEditor.locator('.tag-editor-toggle').evaluateAll(
+    (buttons) => buttons.map((button) => button.getAttribute('aria-pressed')),
+  )) assert.equal(pressed, 'true');
+  await tagEditor.getByRole('button', { name: '保存' }).click();
+  await tagEditor.waitFor({ state: 'detached' });
+  assert.deepEqual(await detail.locator('.task-tag-display .task-tag').allTextContents(), ['紧急', '前端']);
+  assert.deepEqual(await page.locator('.task-panel .task-card .task-tag').allTextContents(), ['紧急', '前端']);
+
   const taskCard = page.locator('.task-panel .task-card').first();
   await taskCard.hover();
   const hoverStyle = await taskCard.evaluate((element) => {
@@ -186,6 +324,7 @@ try {
   assert.equal(await enteredToday.isDisabled(), true);
   assert.equal(await detail.getByLabel('任务状态').inputValue(), 'doing');
   await page.getByLabel('每日任务情况').getByText('E2E 任务').waitFor();
+  assert.deepEqual(await page.locator('.workday-panel .day-task .task-tag').allTextContents(), ['紧急', '前端']);
 
   await titleInput.fill('E2E 任务已更新');
   const titleSaved = page.waitForResponse((response) => (
@@ -282,7 +421,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
+  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

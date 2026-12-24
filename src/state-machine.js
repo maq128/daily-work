@@ -5,6 +5,7 @@
 const crypto = require('crypto');
 const { db, tx } = require('./db');
 const { localDateStr } = require('./config');
+const tags = require('./tags');
 
 const STATES = ['todo', 'doing', 'done', 'hold'];
 const uuid = () => crypto.randomUUID();
@@ -232,7 +233,7 @@ function deleteWorkLog(workLogId, at = new Date()) {
   });
 }
 
-function shapeTask(row, extra = {}) {
+function shapeTask(row, extra = {}, taskTags = []) {
   const open = row.id ? openSession(row.id) : null;
   const done = row.id ? lastClosed(row.id) : null;
   const msg = row.id ? cardMessage(row.id) : null;
@@ -249,6 +250,7 @@ function shapeTask(row, extra = {}) {
     openSession: open ? { id: open.id, startAt: open.start_at } : null,
     favoriteCleared: Boolean(row.favorite_cleared),
     favorLater: Boolean(row.favor_later),
+    tags: taskTags,
     workLogId: row.work_log_id || null,
     workDate: row.work_date || null,
     cardMessage: msg ? {
@@ -264,6 +266,11 @@ function shapeTask(row, extra = {}) {
     } : null,
     ...extra,
   };
+}
+
+function shapeTasks(rows) {
+  const tagMap = tags.tagsByTaskIds(rows.map((row) => row.id));
+  return rows.map((row) => shapeTask(row, {}, tagMap.get(row.id) || []));
 }
 
 function sortWorkdayItems(items) {
@@ -303,7 +310,7 @@ function board({ today = localDateStr(new Date()) } = {}) {
     return {
       today,
       hasWorkday: Boolean(wd),
-      items: sortWorkdayItems(items.map((r) => shapeTask(r))),
+      items: sortWorkdayItems(shapeTasks(items)),
       counts: Object.fromEntries(counts.map((c) => [c.status, c.n])),
     };
   });
@@ -317,7 +324,7 @@ function listTasks({ status = null, q = '', sort = 'updated' } = {}) {
     ? db().prepare(`SELECT t.* FROM task t WHERE t.status = ? ORDER BY ${order}`).all(status)
     : db().prepare(`SELECT t.* FROM task t ORDER BY ${order}`).all();
   const needle = String(q || '').trim().toLowerCase();
-  const items = rows.map((r) => shapeTask(r));
+  const items = shapeTasks(rows);
   if (!needle) return items;
   return items.filter((t) => [t.title, t.note, t.cardMessage && t.cardMessage.text]
     .some((v) => String(v || '').toLowerCase().includes(needle)));
@@ -336,7 +343,7 @@ function listWorkdays() {
     workDate: d.work_date,
     openAt: d.open_at,
     closeAt: d.close_at,
-    items: sortWorkdayItems(byDate.all(d.work_date).map((r) => shapeTask(r))),
+    items: sortWorkdayItems(shapeTasks(byDate.all(d.work_date))),
   }));
 }
 
@@ -396,7 +403,8 @@ function detail(taskId) {
     const hist = db().prepare('SELECT * FROM status_history WHERE task_id = ? ORDER BY at DESC').all(taskId);
     const logs = db().prepare('SELECT * FROM work_log WHERE task_id = ? ORDER BY work_date DESC').all(taskId);
     return {
-      ...shapeTask(task),
+      ...shapeTask(task, {}, tags.tagsForTask(taskId)),
+      allTags: tags.listTags(),
       sessions: sessions.map((s) => ({
         id: s.id, startAt: s.start_at, endAt: s.end_at,
         open: !s.end_at, zeroLength: Boolean(s.zero_length),

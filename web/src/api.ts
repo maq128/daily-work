@@ -78,6 +78,13 @@ export const api = {
       body: JSON.stringify(payload),
     })
   ),
+  saveTaskTags: (
+    id: string,
+    tags: Array<{ id: string | null; name: string; selected: boolean }>,
+  ) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}/tags`, {
+    method: 'PUT',
+    body: JSON.stringify({ tags }),
+  }),
   deleteTask: (id: string, confirmTitle: string) => (
     request<{
       taskId: string;

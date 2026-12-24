@@ -44,6 +44,11 @@ export interface WorkLogItem {
   createdAt: string;
 }
 
+export interface TaskTag {
+  id: string;
+  name: string;
+}
+
 export interface TaskSummary {
   id: string;
   title: string;
@@ -57,6 +62,7 @@ export interface TaskSummary {
   openSession: { id: string; startAt: string } | null;
   favoriteCleared: boolean;
   favorLater: boolean;
+  tags: TaskTag[];
   workLogId: string | null;
   workDate: string | null;
   cardMessage: {
@@ -73,6 +79,7 @@ export interface TaskSummary {
 }
 
 export interface TaskDetail extends TaskSummary {
+  allTags: TaskTag[];
   sessions: SessionItem[];
   messages: MessageSnapshot[];
   history: HistoryItem[];

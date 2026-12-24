@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
@@ -21,6 +21,7 @@ function taskSummary(overrides: Partial<TaskSummary> = {}): TaskSummary {
     openSession: null,
     favoriteCleared: true,
     favorLater: false,
+    tags: [],
     workLogId: null,
     workDate: null,
     cardMessage: {
@@ -42,6 +43,7 @@ function taskDetail(overrides: Partial<TaskDetail> = {}): TaskDetail {
   const base = taskSummary();
   return {
     ...base,
+    allTags: [],
     sessions: [],
     messages: [{
       id: 'm1',
@@ -246,6 +248,35 @@ function installFetch(state: MockState) {
       state.board.queueCount = state.board.queue.length;
       return reply({ detail: state.detail, favoriteCancel: { attempted: true, ok: true } });
     }
+    const tagMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/tags$/);
+    if (tagMatch && method === 'PUT') {
+      const id = decodeURIComponent(tagMatch[1]);
+      const draft = (body as {
+        tags: Array<{ id: string | null; name: string; selected: boolean }>;
+      }).tags;
+      const existingIds = new Set(state.detail.allTags.map((tag) => tag.id));
+      const allTags = draft.map((tag, index) => ({
+        id: tag.id ?? `tag-new-${existingIds.size + index + 1}`,
+        name: tag.name,
+      }));
+      const selectedIds = new Set(draft.flatMap((tag, index) => tag.selected ? [allTags[index].id] : []));
+      const selectedTags = allTags.filter((tag) => selectedIds.has(tag.id));
+      const orderExisting = (tags: TaskSummary['tags']) => {
+        const selected = new Set(tags.map((tag) => tag.id));
+        return allTags.filter((tag) => selected.has(tag.id));
+      };
+      const applyTags = (task: TaskSummary): TaskSummary => ({
+        ...task,
+        tags: task.id === id ? selectedTags : orderExisting(task.tags),
+      });
+      state.detail = { ...state.detail, id, allTags, tags: selectedTags };
+      for (const status of ['todo', 'doing', 'done', 'hold'] as const) {
+        state.tasks[status] = state.tasks[status].map(applyTags);
+      }
+      state.board.items = state.board.items.map(applyTags);
+      state.workdays = state.workdays.map((day) => ({ ...day, items: day.items.map(applyTags) }));
+      return reply(state.detail);
+    }
     const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
     if (taskMatch && method === 'DELETE') {
       const id = decodeURIComponent(taskMatch[1]);
@@ -306,6 +337,20 @@ async function findDetailTitle(expected?: string) {
   const input = await within(detail).findByLabelText('任务标题');
   if (expected !== undefined) await waitFor(() => expect(input).toHaveValue(expected));
   return input;
+}
+
+function mockTagChipRects(editor: HTMLElement) {
+  const chips = Array.from(editor.querySelectorAll<HTMLElement>('.tag-editor-chip'));
+  for (const chip of chips) {
+    chip.getBoundingClientRect = () => {
+      const index = Array.from(editor.querySelectorAll<HTMLElement>('.tag-editor-chip')).indexOf(chip);
+      const left = index * 60;
+      return {
+        x: left, y: 0, left, top: 0, right: left + 50, bottom: 24,
+        width: 50, height: 24, toJSON: () => ({}),
+      } as DOMRect;
+    };
+  }
 }
 
 beforeEach(() => {
@@ -802,5 +847,180 @@ describe('M2 三面板交互', () => {
     expect(within(taskPanel).queryByText('请把这条消息转成任务')).not.toBeInTheDocument();
     expect(within(taskPanel).getByText('请跟进示例任务')).toBeInTheDocument();
     expect(within(taskPanel).getByText('卡片备注')).toBeInTheDocument();
+  });
+
+  it('A/B 任务卡片在标题前按标签顺序展示', async () => {
+    const tags = [
+      { id: 'tag-a', name: '紧急' },
+      { id: 'tag-b', name: '开发' },
+    ];
+    const tagged = taskSummary({ tags });
+    state.board.hasWorkday = true;
+    state.board.items = [tagged];
+    state.tasks.todo = [tagged];
+    state.workdays = [{ workDate: TODAY, openAt: '2026-12-22T02:00:00.000Z', closeAt: null, items: [tagged] }];
+    render(<App />);
+    await screen.findAllByText('任务一');
+
+    const taskPanel = screen.getByLabelText('任务列表');
+    const taskCard = taskPanel.querySelector<HTMLElement>('.task-card');
+    expect(taskCard).not.toBeNull();
+    expect(Array.from(taskCard!.querySelectorAll('.task-tag')).map((tag) => tag.textContent)).toEqual(['紧急', '开发']);
+    const cardTitle = within(taskCard!).getByText('任务一');
+    expect(taskCard!.querySelectorAll('.task-tag')[1].compareDocumentPosition(cardTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const workdayPanel = screen.getByLabelText('每日任务情况');
+    const dayTask = workdayPanel.querySelector<HTMLElement>('.day-task');
+    expect(dayTask).not.toBeNull();
+    expect(Array.from(dayTask!.querySelectorAll('.task-tag')).map((tag) => tag.textContent)).toEqual(['紧急', '开发']);
+    const dayTitle = within(dayTask!).getByText('任务一');
+    expect(dayTask!.querySelectorAll('.task-tag')[1].compareDocumentPosition(dayTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('C 区空标签进入编辑，支持选择、新增校验并仅在保存后落库', async () => {
+    const existing = [
+      { id: 'tag-a', name: '紧急' },
+      { id: 'tag-b', name: '待评审' },
+    ];
+    state.detail = taskDetail({ tags: [], allTags: existing });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    await user.click(within(screen.getByLabelText('任务列表')).getByRole('button', { name: /任务一/ }));
+    await findDetailTitle('任务一');
+    const detail = screen.getByLabelText('任务详情');
+    await user.click(within(detail).getByRole('button', { name: '添加标签' }));
+
+    const editor = within(detail).getByRole('group', { name: '编辑任务标签' });
+    const urgent = within(editor).getByRole('button', { name: '紧急' });
+    const review = within(editor).getByRole('button', { name: '待评审' });
+    expect(urgent).toHaveAttribute('aria-pressed', 'false');
+    await user.click(urgent);
+    expect(urgent).toHaveAttribute('aria-pressed', 'true');
+    await user.click(review);
+    expect(review).toHaveAttribute('aria-pressed', 'true');
+
+    const input = within(editor).getByLabelText('新增标签');
+    await user.type(input, '新 标签{Enter}');
+    expect(within(editor).getByRole('alert')).toHaveTextContent('标签不能包含空格');
+    await user.clear(input);
+    await user.type(input, '新标签{Enter}');
+    expect(within(editor).getByRole('button', { name: '新标签' })).toHaveAttribute('aria-pressed', 'true');
+    expect(state.calls.some((call) => call.method === 'PUT' && call.url === '/api/tasks/t1/tags')).toBe(false);
+
+    await user.click(within(editor).getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'PUT' && call.url === '/api/tasks/t1/tags'
+    ))).toBe(true));
+    const request = state.calls.find((call) => call.method === 'PUT' && call.url === '/api/tasks/t1/tags');
+    expect(request?.body).toEqual({
+      tags: [
+        { id: 'tag-a', name: '紧急', selected: true },
+        { id: 'tag-b', name: '待评审', selected: true },
+        { id: null, name: '新标签', selected: true },
+      ],
+    });
+    await waitFor(() => expect(within(detail).queryByRole('group', { name: '编辑任务标签' })).not.toBeInTheDocument());
+    expect(within(detail).getByRole('button', { name: '新标签' })).toBeInTheDocument();
+    await waitFor(() => expect(Array.from(
+      screen.getByLabelText('任务列表').querySelectorAll('.task-card .task-tag'),
+    ).map((tag) => tag.textContent)).toEqual(['紧急', '待评审', '新标签']));
+  });
+
+  it('C 区标签编辑支持拖拽排序、强确认删除和取消不落库', async () => {
+    const tags = [
+      { id: 'tag-1', name: '标签一' },
+      { id: 'tag-2', name: '标签二' },
+      { id: 'tag-3', name: '标签三' },
+    ];
+    state.detail = taskDetail({ tags, allTags: tags });
+    state.tasks.todo = [taskSummary({ tags })];
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    await user.click(within(screen.getByLabelText('任务列表')).getByRole('button', { name: /任务一/ }));
+    await findDetailTitle('任务一');
+    const detail = screen.getByLabelText('任务详情');
+    const titleInput = within(detail).getByLabelText('任务标题');
+    const firstTag = within(detail).getByRole('button', { name: '标签一' });
+    expect(titleInput.compareDocumentPosition(firstTag) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(Array.from(detail.querySelectorAll('.task-tag-display .task-tag')).map((tag) => tag.textContent))
+      .toEqual(['标签一', '标签二', '标签三']);
+    await user.click(firstTag);
+
+    const editor = within(detail).getByRole('group', { name: '编辑任务标签' });
+    const chipNames = () => Array.from(editor.querySelectorAll('.tag-editor-toggle')).map((chip) => chip.textContent);
+    expect(chipNames()).toEqual(['标签一', '标签二', '标签三']);
+    const draggedChip = editor.querySelectorAll<HTMLElement>('.tag-editor-chip')[2];
+    mockTagChipRects(editor);
+    expect(draggedChip).not.toHaveAttribute('draggable');
+    fireEvent.pointerDown(draggedChip, { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 145, clientY: 12 });
+    fireEvent.pointerMove(window, { pointerId: 1, pointerType: 'mouse', clientX: 5, clientY: 12 });
+    expect(draggedChip).toHaveClass('dragging');
+    expect(document.body).toHaveClass('tag-dragging');
+    const preview = document.querySelector<HTMLElement>('.tag-drag-preview');
+    expect(preview).toHaveTextContent('标签三');
+    expect(preview).toHaveClass('selected');
+    expect(preview?.style.left).toBe('-20px');
+    expect(preview?.style.top).toBe('0px');
+    expect(chipNames()).toEqual(['标签三', '标签一', '标签二']);
+    fireEvent.pointerUp(window, { pointerId: 1, pointerType: 'mouse', clientX: 5, clientY: 12 });
+    expect(draggedChip).not.toHaveClass('dragging');
+    expect(document.body).not.toHaveClass('tag-dragging');
+    expect(document.querySelector('.tag-drag-preview')).toBeNull();
+
+    await user.click(within(editor).getByRole('button', { name: '删除标签 标签二' }));
+    let dialog = screen.getByRole('dialog', { name: '删除标签？' });
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    expect(confirm).toBeDisabled();
+    const confirmInput = within(dialog).getByLabelText('输入标签名称以确认');
+    expect(confirmInput).toHaveFocus();
+    await user.type(confirmInput, '标签三');
+    expect(confirm).toBeDisabled();
+    await user.clear(confirmInput);
+    await user.type(confirmInput, '标签二');
+    expect(confirm).toBeEnabled();
+    await user.click(confirm);
+    expect(screen.queryByRole('dialog', { name: '删除标签？' })).not.toBeInTheDocument();
+    expect(chipNames()).toEqual(['标签三', '标签一']);
+    const input = within(editor).getByLabelText('新增标签');
+    await user.type(input, '临时{Enter}');
+    const unsaved = within(editor).getByRole('button', { name: '临时' }).closest('.tag-editor-chip');
+    expect(unsaved).toHaveClass('unsaved');
+    await user.click(within(editor).getByRole('button', { name: '删除标签 临时' }));
+    expect(screen.queryByRole('dialog', { name: '删除标签？' })).not.toBeInTheDocument();
+    expect(chipNames()).toEqual(['标签三', '标签一']);
+    expect(state.calls.some((call) => call.method === 'PUT' && call.url === '/api/tasks/t1/tags')).toBe(false);
+    await user.click(within(editor).getByRole('button', { name: '取消' }));
+    expect(Array.from(detail.querySelectorAll('.task-tag-display .task-tag')).map((tag) => tag.textContent))
+      .toEqual(['标签一', '标签二', '标签三']);
+    expect(state.calls.some((call) => call.method === 'PUT' && call.url === '/api/tasks/t1/tags')).toBe(false);
+
+    await user.click(within(detail).getByRole('button', { name: '标签二' }));
+    const secondEditor = within(detail).getByRole('group', { name: '编辑任务标签' });
+    mockTagChipRects(secondEditor);
+    fireEvent.pointerDown(secondEditor.querySelectorAll('.tag-editor-chip')[2], {
+      pointerId: 2, pointerType: 'mouse', button: 0, clientX: 145, clientY: 12,
+    });
+    fireEvent.pointerMove(window, { pointerId: 2, pointerType: 'mouse', clientX: 5, clientY: 12 });
+    fireEvent.pointerUp(window, { pointerId: 2, pointerType: 'mouse', clientX: 5, clientY: 12 });
+    await user.click(within(secondEditor).getByRole('button', { name: '删除标签 标签二' }));
+    dialog = screen.getByRole('dialog', { name: '删除标签？' });
+    await user.type(within(dialog).getByLabelText('输入标签名称以确认'), '标签二');
+    await user.click(within(dialog).getByRole('button', { name: '确认删除' }));
+    await user.click(within(secondEditor).getByRole('button', { name: '保存' }));
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'PUT' && call.url === '/api/tasks/t1/tags'
+    ))).toBe(true));
+    const request = state.calls.find((call) => call.method === 'PUT' && call.url === '/api/tasks/t1/tags');
+    expect(request?.body).toEqual({
+      tags: [
+        { id: 'tag-3', name: '标签三', selected: true },
+        { id: 'tag-1', name: '标签一', selected: true },
+      ],
+    });
+    await waitFor(() => expect(within(detail).queryByRole('group', { name: '编辑任务标签' })).not.toBeInTheDocument());
+    expect(Array.from(detail.querySelectorAll('.task-tag-display .task-tag')).map((tag) => tag.textContent))
+      .toEqual(['标签三', '标签一']);
   });
 });

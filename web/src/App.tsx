@@ -5,6 +5,7 @@ import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskPanel } from './TaskPanel';
 import { WorkdayPanel } from './WorkdayPanel';
 import { formatDateLabel, STATUS_ORDER } from './format';
+import type { TaskTagDraft } from './TaskTags';
 import type {
   BoardResponse,
   TaskDetail,
@@ -181,6 +182,16 @@ export default function App() {
   const updateTask = async (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => {
     const updated = await runAction(`update:${id}`, async () => {
       const next = await api.updateTask(id, payload);
+      setDetail(next);
+      await Promise.all([loadOverview(), loadTasks()]);
+      return next;
+    });
+    return Boolean(updated);
+  };
+
+  const saveTaskTags = async (id: string, tags: TaskTagDraft[]) => {
+    const updated = await runAction(`tags:${id}`, async () => {
+      const next = await api.saveTaskTags(id, tags);
       setDetail(next);
       await Promise.all([loadOverview(), loadTasks()]);
       return next;
@@ -478,6 +489,7 @@ export default function App() {
             hasWorkday={Boolean(board?.hasWorkday)}
             enteredToday={detailEnteredToday}
             onUpdateTask={updateTask}
+            onSaveTaskTags={saveTaskTags}
             onEnterToday={(id) => void enterToday(id)}
           />
         </div>

@@ -11,6 +11,7 @@ const EXPECT = {
   '../src/state-machine': ['createTask', 'setTitle', 'setStatus', 'enterWorkday', 'complete', 'hold',
     'deleteWorkLog', 'deleteTask', 'openWorkday', 'enrollOpenTasks', 'board', 'detail', 'openSession', 'byId', 'cardMessage'],
   '../src/inbox': ['ingestBundle', 'queue', 'convert', 'markFavoriteCleared', 'ignore', 'upsertChatMessage'],
+  '../src/tags': ['listTags', 'tagsForTask', 'tagsByTaskIds', 'saveForTask'],
   '../src/keyword': ['extract', 'candidates', 'normalize'],
   '../src/collector': ['fetchInbox', 'cancelFavorite', 'probe', 'run', 'runText', 'resolveBin', 'resetSpawnMode'],
   '../src/driver': ['open', 'describe'],

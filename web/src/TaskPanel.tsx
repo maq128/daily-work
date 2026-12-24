@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime } from './format';
+import { TaskTagBadges } from './TaskTags';
 import type { QueueItem, TaskStatus, TaskSummary } from './types';
 import { useMessageHandoff } from './useMessageHandoff';
 
@@ -293,6 +294,7 @@ export function TaskPanel({
             >
               <div className="task-card-top">
                 <span className={`status-dot status-${task.status}`} aria-hidden="true" />
+                <TaskTagBadges tags={task.tags} />
                 <strong>{task.title}</strong>
               </div>
               <div className="task-status-row">

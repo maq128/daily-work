@@ -2,6 +2,8 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
+import { TaskTagEditor } from './TaskTags';
+import type { TaskTagDraft } from './TaskTags';
 import type { MessageSnapshot, TaskDetail, TaskStatus } from './types';
 import { useMessageHandoff } from './useMessageHandoff';
 
@@ -12,6 +14,7 @@ interface Props {
   hasWorkday: boolean;
   enteredToday: boolean;
   onUpdateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => Promise<boolean>;
+  onSaveTaskTags: (id: string, tags: TaskTagDraft[]) => Promise<boolean>;
   onEnterToday: (id: string) => void;
 }
 
@@ -98,6 +101,7 @@ export function TaskDetailPanel({
   hasWorkday,
   enteredToday,
   onUpdateTask,
+  onSaveTaskTags,
   onEnterToday,
 }: Props) {
   const [titleDraft, setTitleDraft] = useState('');
@@ -182,25 +186,34 @@ export function TaskDetailPanel({
       <header className="detail-header">
         <div className="detail-title-block">
           <p className="eyebrow">任务详情</p>
-          <input
-            className="inline-title-input"
-            aria-label="任务标题"
-            value={titleDraft}
-            onChange={(event) => setTitleDraft(event.target.value)}
-            onBlur={() => void saveTitle()}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                event.currentTarget.blur();
-              } else if (event.key === 'Escape') {
-                event.preventDefault();
-                cancelTitleBlurRef.current = true;
-                setTitleDraft(task.title);
-                event.currentTarget.blur();
-              }
-            }}
-            placeholder="任务标题"
-          />
+          <div className="detail-title-row">
+            <input
+              className="inline-title-input"
+              aria-label="任务标题"
+              value={titleDraft}
+              onChange={(event) => setTitleDraft(event.target.value)}
+              onBlur={() => void saveTitle()}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  cancelTitleBlurRef.current = true;
+                  setTitleDraft(task.title);
+                  event.currentTarget.blur();
+                }
+              }}
+              placeholder="任务标题"
+            />
+            <TaskTagEditor
+              taskId={task.id}
+              selectedTags={task.tags}
+              allTags={task.allTags}
+              saving={actionBusy === `tags:${task.id}`}
+              onSave={onSaveTaskTags}
+            />
+          </div>
           <span className="detail-id">{task.id}</span>
         </div>
         <div className="detail-summary">

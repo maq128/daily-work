@@ -1,4 +1,5 @@
 import { formatDateLabel, formatDateTime, STATUS_LABEL } from './format';
+import { TaskTagBadges } from './TaskTags';
 import type { BoardResponse, TaskSummary, WorkdayGroup } from './types';
 
 interface Props {
@@ -37,7 +38,10 @@ function TaskRow({
         onClick={() => onSelect(task.id, task.status)}
       >
         <span className={`status-dot status-${task.status}`} aria-hidden="true" />
-        <span className="day-task-title">{task.title}</span>
+        <span className="day-task-content">
+          <TaskTagBadges tags={task.tags} />
+          <span className="day-task-title">{task.title}</span>
+        </span>
         <span className={`status-chip status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
       </button>
       {workLogId && onRemoveWorkLog && (

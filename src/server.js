@@ -10,6 +10,7 @@ const { db } = dbm;
 const sm = require('./state-machine');
 const inbox = require('./inbox');
 const collector = require('./collector');
+const tags = require('./tags');
 const { resolveMedia } = require('./media');
 
 const ERROR_HINTS = {
@@ -150,6 +151,11 @@ app.post('/api/tasks', wrapAsync(async (req, res) => {
 app.patch('/api/tasks/:id', wrap((req, res) => {
   const { title, status, note } = req.body || {};
   sm.updateTask(req.params.id, { title, status, note });
+  return res.json(sm.detail(req.params.id));
+}));
+
+app.put('/api/tasks/:id/tags', wrap((req, res) => {
+  tags.saveForTask(req.params.id, req.body && req.body.tags);
   return res.json(sm.detail(req.params.id));
 }));
 
