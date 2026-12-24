@@ -97,7 +97,6 @@ export function TaskPanel({
   const [manualOpen, setManualOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
-  const [manualEnterToday, setManualEnterToday] = useState(true);
   const manualTitleRef = useRef<HTMLInputElement>(null);
   const [deleteTarget, setDeleteTarget] = useState<TaskSummary | null>(null);
   const [deleteConfirmTitle, setDeleteConfirmTitle] = useState('');
@@ -140,21 +139,20 @@ export function TaskPanel({
   const submitManual = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!manualTitle.trim()) return;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
     const id = await onCreateManual({
       title: manualTitle.trim(),
       note: manualNote.trim() ? manualNote : null,
-      enterToday: hasWorkday && manualEnterToday,
+      enterToday: hasWorkday && submitter?.value === 'today',
     });
     if (id) {
       setManualOpen(false);
       setManualTitle('');
       setManualNote('');
-      setManualEnterToday(true);
     }
   };
 
   const toggleManual = () => {
-    if (!manualOpen) setManualEnterToday(true);
     setManualOpen(!manualOpen);
   };
 
@@ -203,25 +201,33 @@ export function TaskPanel({
           </label>
           <label className="manual-note-field">
             <span>备注</span>
-            <input
+            <textarea
               value={manualNote}
+              rows={2}
               onChange={(event) => setManualNote(event.target.value)}
               onKeyDown={(event) => { if (event.key === 'Escape') setManualOpen(false); }}
               placeholder="可选"
             />
           </label>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              checked={manualEnterToday}
-              disabled={!hasWorkday}
-              onChange={(event) => setManualEnterToday(event.target.checked)}
-            />
-            <span>{hasWorkday ? '创建后立即排入今天' : '今天尚未开工'}</span>
-          </label>
           <div className="convert-actions">
-            <button type="submit" className="mini-action primary" disabled={actionBusy === 'create-manual'}>
-              {actionBusy === 'create-manual' ? '创建中…' : '创建任务'}
+            <button
+              type="submit"
+              name="manual-intent"
+              value="todo"
+              className="mini-action primary"
+              disabled={actionBusy === 'create-manual'}
+            >
+              {actionBusy === 'create-manual' ? '创建中…' : '创建待处理任务'}
+            </button>
+            <button
+              type="submit"
+              name="manual-intent"
+              value="today"
+              className="mini-action"
+              disabled={!hasWorkday || actionBusy === 'create-manual'}
+              title={hasWorkday ? '创建后立即排入今天' : '今天尚未开工'}
+            >
+              排入今天
             </button>
             <button type="button" className="mini-action" onClick={() => setManualOpen(false)}>取消</button>
           </div>

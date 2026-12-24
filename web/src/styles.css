@@ -432,7 +432,8 @@ button {
   font-weight: 600;
 }
 
-.manual-task-form input:not([type="checkbox"]) {
+.manual-task-form input:not([type="checkbox"]),
+.manual-task-form textarea {
   width: 100%;
   border: 1px solid #d2dce1;
   border-radius: 7px;
@@ -443,13 +444,21 @@ button {
   outline: none;
 }
 
+.manual-task-form textarea {
+  min-height: 54px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.55;
+}
+
 .manual-task-form .manual-title-field input {
   padding: 10px 11px;
   font-size: 14px;
   font-weight: 600;
 }
 
-.manual-task-form input:not([type="checkbox"]):focus {
+.manual-task-form input:not([type="checkbox"]):focus,
+.manual-task-form textarea:focus {
   border-color: #84aaa5;
   box-shadow: 0 0 0 2px rgba(31, 111, 104, 0.1);
 }

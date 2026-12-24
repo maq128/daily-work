@@ -661,7 +661,7 @@ describe('M2 三面板交互', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '图片预览' })).not.toBeInTheDocument());
   });
 
-  it('支持手动创建纯文本任务并显示详情', async () => {
+  it('支持手动创建纯文本待处理任务并显示详情', async () => {
     state.board.hasWorkday = true;
     const user = userEvent.setup();
     render(<App />);
@@ -678,14 +678,39 @@ describe('M2 三面板交互', () => {
     expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const titleInput = within(form).getByLabelText('任务标题');
     expect(titleInput).toHaveFocus();
-    expect(within(form).getByRole('checkbox', { name: '创建后立即排入今天' })).toBeChecked();
+    expect(within(form).queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(Array.from(form.querySelectorAll('.convert-actions button')).map((button) => button.textContent))
+      .toEqual(['创建待处理任务', '排入今天', '取消']);
     await user.type(titleInput, '整理纯文本任务');
-    await user.type(within(form).getByLabelText('备注'), '无消息引用{enter}');
+    const noteInput = within(form).getByLabelText('备注');
+    expect(noteInput.tagName).toBe('TEXTAREA');
+    await user.type(noteInput, '第一行{enter}第二行');
+    expect(noteInput).toHaveValue('第一行\n第二行');
+    expect(state.calls.some((call) => call.url === '/api/tasks' && call.method === 'POST')).toBe(false);
+    await user.click(titleInput);
+    await user.keyboard('{Enter}');
     await findDetailTitle('整理纯文本任务');
     expect(screen.getByText('手动任务')).toBeInTheDocument();
-    expect(within(screen.getByLabelText('任务详情')).getByLabelText('任务备注')).toHaveValue('无消息引用');
+    expect(within(screen.getByLabelText('任务详情')).getByLabelText('任务备注')).toHaveValue('第一行\n第二行');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
-    expect(create?.body).toEqual({ title: '整理纯文本任务', note: '无消息引用', enterToday: true });
+    expect(create?.body).toEqual({ title: '整理纯文本任务', note: '第一行\n第二行', enterToday: false });
+  });
+
+  it('新建任务表单可通过“排入今天”按钮直接创建并排入今天', async () => {
+    state.board.hasWorkday = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('button', { name: '新建任务' }));
+    const form = screen.getByRole('form', { name: '新建任务' });
+    await user.type(within(form).getByLabelText('任务标题'), '今天要做的任务');
+    await user.click(within(form).getByRole('button', { name: '排入今天' }));
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.url === '/api/tasks' && call.method === 'POST'
+    ))).toBe(true));
+    const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
+    expect(create?.body).toEqual({ title: '今天要做的任务', note: null, enterToday: true });
   });
 
   it('按 ESC 取消新建、转任务和详情编辑且不提交', async () => {
