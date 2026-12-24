@@ -165,4 +165,40 @@ test('重复摄入同一 bundle 无副作用（幂等）', () => {
   assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM chat_message').get().n, before);
 });
 
+test('完整同步清除已消失的忽略记录，重新出现后再次进入队列', () => {
+  const mid = 'msgIgnoredReturn==';
+  const cid = 'cidIgnoredReturn==';
+  const favorite = FAV(mid, cid);
+  const message = MSG(mid, cid, '忽略后重新出现的收藏');
+  const seen = () => dbm.db().prepare(
+    'SELECT ignored, dropped_at FROM favorite_seen WHERE open_message_id = ?'
+  ).get(mid);
+
+  inbox.ingestBundle({ favorites: [favorite], messages: [message], paging: P, full: true, bundleId: 'ignored-1' });
+  inbox.ignore(mid);
+  assert.equal(inbox.queue().some((item) => item.openMessageId === mid), false);
+
+  inbox.ingestBundle({ favorites: [favorite], messages: [message], paging: P, full: true, bundleId: 'ignored-2' });
+  assert.equal(seen().ignored, 1, '仍存在于收藏中的记录继续保留忽略状态');
+  assert.equal(inbox.queue().some((item) => item.openMessageId === mid), false);
+
+  inbox.ingestBundle({
+    favorites: [], messages: [],
+    paging: { complete: false, hasMore: true, failures: [] }, full: true, bundleId: 'ignored-3',
+  });
+  assert.equal(seen().ignored, 1, '同步不完整时不得清除忽略状态');
+
+  const cleared = inbox.ingestBundle({
+    favorites: [], messages: [],
+    paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'ignored-4',
+  });
+  assert.ok(cleared.ignoredCleared >= 1);
+  assert.equal(seen().ignored, 0);
+  assert.notEqual(seen().dropped_at, null);
+  assert.equal(inbox.queue().some((item) => item.openMessageId === mid), false);
+
+  inbox.ingestBundle({ favorites: [favorite], messages: [message], paging: P, full: true, bundleId: 'ignored-5' });
+  assert.equal(inbox.queue().some((item) => item.openMessageId === mid), true, '重新出现后应再次进入待归类队列');
+});
+
 test('teardown', () => { dbm.close(); try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} });

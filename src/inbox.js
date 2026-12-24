@@ -118,6 +118,7 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], inval
 
     // §10.4.2 "消失"推断必须加闸
     let dropped = 0;
+    let ignoredCleared = 0;
     const enrichFailures = Array.isArray(paging.enrichFailures) ? paging.enrichFailures : [];
     const mayInfer = full === true && paging.complete === true && !paging.partial && !(paging.failures || []).length;
     if (mayInfer && seen.length >= 0) {
@@ -132,11 +133,24 @@ function ingestBundle({ favorites = [], messages = [], conversations = [], inval
       for (const row of all) {
         if (!keep.has(row.open_message_id)) { mark.run(ts, bundleId, row.open_message_id); dropped += 1; }
       }
+
+      const ignored = db().prepare('SELECT open_message_id FROM favorite_seen WHERE ignored = 1').all();
+      const clearIgnored = db().prepare(
+        `UPDATE favorite_seen
+            SET ignored = 0, dropped_at = COALESCE(dropped_at, ?), last_bundle_id = ?
+          WHERE open_message_id = ? AND ignored = 1`
+      );
+      for (const row of ignored) {
+        if (!keep.has(row.open_message_id)) {
+          clearIgnored.run(ts, bundleId, row.open_message_id);
+          ignoredCleared += 1;
+        }
+      }
     }
     return {
       read: favorites.length, enriched: messages.length,
       incomplete: !mayInfer || enrichFailures.length > 0,
-      dropped,
+      dropped, ignoredCleared,
       paging: {
         complete: Boolean(paging.complete), hasMore: Boolean(paging.hasMore), stopReason: paging.stopReason || null,
         failures: Array.isArray(paging.failures) ? paging.failures : [], enrichFailures,
