@@ -318,7 +318,7 @@ describe('M2 三面板交互', () => {
     const user = userEvent.setup();
     render(<App />);
     expect(await screen.findByText('任务一')).toBeInTheDocument();
-    expect(screen.getByText('今日未开工')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('每日任务情况')).getByRole('button', { name: '开工' })).toBeEnabled();
     expect(screen.getByText('请把这条消息转成任务')).toBeInTheDocument();
 
     const taskPanel = screen.getByLabelText('任务列表');
@@ -383,6 +383,7 @@ describe('M2 三面板交互', () => {
     const workdayPanel = screen.getByLabelText('每日任务情况');
     await user.click(within(workdayPanel).getByRole('button', { name: '开工' }));
     expect(await screen.findByText('今日已开工')).toBeInTheDocument();
+    expect(within(workdayPanel).queryByRole('button', { name: '已开工' })).not.toBeInTheDocument();
 
     const taskPanel = screen.getByLabelText('任务列表');
     const enterButton = within(taskPanel).getByRole('button', { name: '排入今天' });

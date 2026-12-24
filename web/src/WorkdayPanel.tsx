@@ -73,20 +73,21 @@ export function WorkdayPanel({
           <p className="eyebrow">每日情况</p>
           <h2>工作日</h2>
         </div>
-        <div className="workday-header-actions">
-          <div className={`workday-indicator ${board?.hasWorkday ? 'open' : ''}`}>
+        {board?.hasWorkday ? (
+          <div className="workday-indicator">
             <span aria-hidden="true" />
-            {board?.hasWorkday ? '今日已开工' : '今日未开工'}
+            今日已开工
           </div>
+        ) : (
           <button
             type="button"
             className="open-workday-button"
-            disabled={!board || Boolean(board.hasWorkday) || actionBusy === 'open-workday'}
+            disabled={!board || actionBusy === 'open-workday'}
             onClick={onOpenWorkday}
           >
-            {actionBusy === 'open-workday' ? '开工中…' : board?.hasWorkday ? '已开工' : '开工'}
+            {actionBusy === 'open-workday' ? '开工中…' : '开工'}
           </button>
-        </div>
+        )}
       </div>
 
       <div className="workday-list">

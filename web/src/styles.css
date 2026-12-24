@@ -941,19 +941,11 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #818c97;
+  color: #1e6c63;
   font-size: 10px;
   padding: 4px 8px;
   border-radius: 999px;
-  background: #eef1f4;
-}
-
-.workday-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
+  background: #e5f2f0;
 }
 
 .open-workday-button {
@@ -982,15 +974,6 @@ button {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #9aa5af;
-}
-
-.workday-indicator.open {
-  color: #1e6c63;
-  background: #e5f2f0;
-}
-
-.workday-indicator.open span {
   background: #238a7c;
 }
 
