@@ -369,7 +369,19 @@ describe('M2 三面板交互', () => {
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
     expect(await findDetailTitle('任务一')).toHaveValue('任务一');
-    expect(within(screen.getByLabelText('任务详情')).getByText('请跟进示例任务')).toBeInTheDocument();
+    const detail = screen.getByLabelText('任务详情');
+    expect(within(detail).getByText('请跟进示例任务')).toBeInTheDocument();
+    const statusGroup = within(detail).getByRole('radiogroup', { name: '任务状态' });
+    expect(within(statusGroup).getAllByRole('radio').map((button) => button.textContent))
+      .toEqual(['待处理', '处理中', '已处理', '搁置']);
+    const doingStatus = within(statusGroup).getByRole('radio', { name: '处理中' });
+    expect(within(statusGroup).getByRole('radio', { name: '待处理' })).toBeDisabled();
+    expect(doingStatus).toBeDisabled();
+    const doingTooltip = document.getElementById(doingStatus.getAttribute('aria-describedby') ?? '');
+    expect(doingTooltip).toHaveTextContent('今天尚未开工，请先在工作日面板开工');
+    expect(screen.queryByText('收藏转入')).not.toBeInTheDocument();
+    expect(screen.queryByText('收藏已清理')).not.toBeInTheDocument();
+    expect(screen.queryByText('已排入今天')).not.toBeInTheDocument();
     expect(screen.queryByText('主引用')).not.toBeInTheDocument();
     expect(within(taskPanel).queryByText('焦点')).not.toBeInTheDocument();
     expect(document.querySelector('.message-keyword')).toBeNull();
@@ -436,7 +448,9 @@ describe('M2 三面板交互', () => {
     await user.click(enterButton);
     await waitFor(() => expect(state.calls.some((call) => call.url.endsWith('/enter') && call.method === 'POST')).toBe(true));
     const detail = screen.getByLabelText('任务详情');
-    expect(await within(detail).findByRole('button', { name: '已排入今天' })).toBeDisabled();
+    await waitFor(() => expect(within(detail).queryByRole('button', { name: '排入今天' })).not.toBeInTheDocument());
+    expect(within(detail).queryByRole('button', { name: '已排入今天' })).not.toBeInTheDocument();
+    expect(within(detail).getByRole('radio', { name: '处理中' })).toHaveAttribute('aria-checked', 'true');
     const removeButton = await within(workdayPanel).findByRole('button', { name: '移出' });
     await user.click(removeButton);
     await waitFor(() => expect(state.calls.some((call) => call.method === 'DELETE')).toBe(true));
@@ -457,16 +471,17 @@ describe('M2 三面板交互', () => {
     expect(within(detail).queryByRole('form', { name: '编辑任务' })).not.toBeInTheDocument();
 
     const title = within(detail).getByLabelText('任务标题');
-    const status = within(detail).getByLabelText('任务状态');
+    const statusGroup = within(detail).getByRole('radiogroup', { name: '任务状态' });
     const note = within(detail).getByLabelText('任务备注');
     await user.clear(title);
     await user.type(title, '任务一改名');
-    await user.click(status);
+    await user.tab();
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'PATCH' && call.body && (call.body as { title?: string }).title === '任务一改名'
     ))).toBe(true));
 
-    await user.selectOptions(status, 'done');
+    const doneStatus = within(statusGroup).getByRole('radio', { name: '已处理' });
+    await user.click(doneStatus);
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'PATCH' && call.body && (call.body as { status?: string }).status === 'done'
     ))).toBe(true));
@@ -478,8 +493,31 @@ describe('M2 三面板交互', () => {
       call.method === 'PATCH' && call.body && (call.body as { note?: string }).note === '补充备注'
     ))).toBe(true));
     expect(title).toHaveValue('任务一改名');
-    expect(status).toHaveValue('done');
+    expect(doneStatus).toHaveAttribute('aria-checked', 'true');
     expect(note).toHaveValue('补充备注');
+  });
+
+  it('工作日开工后可从状态分段器点击进入处理中', async () => {
+    state.board.hasWorkday = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
+    await findDetailTitle('任务一');
+    const detail = screen.getByLabelText('任务详情');
+    const statusGroup = within(detail).getByRole('radiogroup', { name: '任务状态' });
+    const doingStatus = within(statusGroup).getByRole('radio', { name: '处理中' });
+    expect(doingStatus).toBeEnabled();
+    const tooltip = document.getElementById(doingStatus.getAttribute('aria-describedby') ?? '');
+    expect(tooltip).toHaveTextContent('点击会将任务排入今天的工作日，并进入处理中');
+    await user.click(doingStatus);
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'PATCH'
+      && call.url === '/api/tasks/t1'
+      && (call.body as { status?: string }).status === 'doing'
+    ))).toBe(true));
+    expect(doingStatus).toHaveAttribute('aria-checked', 'true');
   });
 
   it('把待归类收藏转为任务并保留收藏', async () => {
@@ -695,7 +733,7 @@ describe('M2 三面板交互', () => {
     await user.click(titleInput);
     await user.keyboard('{Enter}');
     await findDetailTitle('整理纯文本任务');
-    expect(screen.getByText('手动任务')).toBeInTheDocument();
+    expect(screen.queryByText('手动任务')).not.toBeInTheDocument();
     expect(within(screen.getByLabelText('任务详情')).getByLabelText('任务备注')).toHaveValue('第一行\n第二行');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
     expect(create?.body).toEqual({ title: '整理纯文本任务', note: '第一行\n第二行', enterToday: false });

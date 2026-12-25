@@ -366,6 +366,27 @@ try {
   assert.deepEqual(await detail.locator('.task-tag-display .task-tag').allTextContents(), ['紧急', '前端']);
   assert.deepEqual(await page.locator('.task-panel .task-card .task-tag').allTextContents(), ['紧急', '前端']);
 
+  const statusGroup = detail.getByRole('radiogroup', { name: '任务状态' });
+  assert.deepEqual(await statusGroup.getByRole('radio').allTextContents(), ['待处理', '处理中', '已处理', '搁置']);
+  const doingStatus = statusGroup.getByRole('radio', { name: '处理中' });
+  const doingTooltip = doingStatus.locator('xpath=..').locator('.status-tooltip');
+  await doingStatus.hover();
+  await doingTooltip.waitFor({ state: 'visible' });
+  assert.match(await doingTooltip.textContent(), /排入今天的工作日/);
+  const doingTooltipBox = await doingTooltip.boundingBox();
+  assert.ok(doingTooltipBox && doingTooltipBox.x >= 0 && doingTooltipBox.x + doingTooltipBox.width <= 1440);
+  const tooltipOverflow = await page.evaluate(() => {
+    const detailPanel = document.querySelector('.detail-panel');
+    return {
+      page: document.documentElement.scrollWidth - window.innerWidth,
+      detail: detailPanel ? detailPanel.scrollWidth - detailPanel.clientWidth : 0,
+    };
+  });
+  assert.ok(tooltipOverflow.page <= 1 && tooltipOverflow.detail <= 1);
+  await page.mouse.move(1, 1);
+  await doingTooltip.waitFor({ state: 'hidden' });
+  assert.equal(await detail.getByText(/收藏转入|收藏已清理|已排入今天/).count(), 0);
+
   const taskCard = page.locator('.task-panel .task-card').first();
   await taskCard.hover();
   const hoverStyle = await taskCard.evaluate((element) => {
@@ -376,10 +397,14 @@ try {
   assert.equal(hoverStyle.borderTopWidth, '1px');
   assert.notEqual(hoverStyle.borderTopColor, 'rgba(0, 0, 0, 0)');
   await detail.getByRole('button', { name: '排入今天' }).click();
-  const enteredToday = detail.getByRole('button', { name: '已排入今天' });
-  await enteredToday.waitFor();
-  assert.equal(await enteredToday.isDisabled(), true);
-  assert.equal(await detail.getByLabel('任务状态').inputValue(), 'doing');
+  await detail.getByRole('button', { name: '排入今天' }).waitFor({ state: 'detached' });
+  await page.waitForFunction(() => (
+    Array.from(document.querySelectorAll('.status-segment'))
+      .find((segment) => segment.textContent === '处理中')
+      ?.getAttribute('aria-checked') === 'true'
+  ));
+  assert.equal(await doingStatus.getAttribute('aria-checked'), 'true');
+  assert.equal(await detail.getByText('已排入今天').count(), 0);
   await page.getByLabel('每日任务情况').getByText('E2E 任务').waitFor();
   assert.deepEqual(await page.locator('.workday-panel .day-task .task-tag').allTextContents(), ['紧急', '前端']);
 

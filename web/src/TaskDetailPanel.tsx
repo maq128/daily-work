@@ -1,11 +1,22 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL } from './format';
+import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL, STATUS_ORDER } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
 import { TaskTagEditor } from './TaskTags';
 import type { TaskTagDraft } from './TaskTags';
 import type { MessageSnapshot, TaskDetail, TaskStatus } from './types';
 import { useMessageHandoff } from './useMessageHandoff';
+
+const statusDescription = (status: TaskStatus, hasWorkday: boolean) => {
+  if (status === 'doing') {
+    return hasWorkday
+      ? '点击会将任务排入今天的工作日，并进入处理中'
+      : '今天尚未开工，请先在工作日面板开工';
+  }
+  if (status === 'done') return '标记为已处理，并结束当前投入时段';
+  if (status === 'hold') return '暂时搁置，并移除当前未结束时段';
+  return '尚未开始处理；从处理中切回会结束当前未结束时段';
+};
 
 interface Props {
   task: TaskDetail | null;
@@ -108,6 +119,7 @@ export function TaskDetailPanel({
   const [noteDraft, setNoteDraft] = useState('');
   const [statusDraft, setStatusDraft] = useState<TaskStatus>('todo');
   const [previewImage, setPreviewImage] = useState<PreviewImage | null>(null);
+  const statusTooltipPrefix = useId();
   const cancelTitleBlurRef = useRef(false);
   const cancelNoteBlurRef = useRef(false);
   const { handoffHint, handoffHintMessageId, manualKeyword, handoffMessage } = useMessageHandoff(task?.id);
@@ -155,6 +167,7 @@ export function TaskDetailPanel({
 
   const changeStatus = async (next: TaskStatus) => {
     if (!task) return;
+    if (next === 'doing' && !hasWorkday) return;
     if (next === task.status) {
       setStatusDraft(task.status);
       return;
@@ -217,28 +230,45 @@ export function TaskDetailPanel({
           <span className="detail-id">{task.id}</span>
         </div>
         <div className="detail-summary">
-          <select
-            className={`status-pill inline-status-select status-${statusDraft}`}
-            aria-label="任务状态"
-            value={statusDraft}
-            onChange={(event) => void changeStatus(event.target.value as TaskStatus)}
-          >
-            <option value="todo">待处理</option>
-            <option value="doing" disabled>处理中（由排入工作日产生）</option>
-            <option value="done">已处理</option>
-            <option value="hold">搁置</option>
-          </select>
-          <span className="source-pill">{task.source === 'manual' ? '手动任务' : '收藏转入'}</span>
-          {task.favoriteCleared && <span className="source-pill">收藏已清理</span>}
-          <button
-            type="button"
-            className="mini-action primary"
-            disabled={!hasWorkday || enteredToday || actionBusy === `enter:${task.id}`}
-            title={enteredToday ? '该任务已排入今天' : hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
-            onClick={() => onEnterToday(task.id)}
-          >
-            {actionBusy === `enter:${task.id}` ? '排入中…' : enteredToday ? '已排入今天' : '排入今天'}
-          </button>
+          <div className="status-segmented" role="radiogroup" aria-label="任务状态">
+            {STATUS_ORDER.map((status) => {
+              const active = statusDraft === status;
+              const disabled = active || (status === 'doing' && !hasWorkday) || updateBusy;
+              const tooltipId = `${statusTooltipPrefix}-${status}`;
+              return (
+                <div
+                  key={status}
+                  className={`status-segment-wrap ${active ? 'active' : ''} ${disabled ? 'disabled' : ''}`}
+                >
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-describedby={tooltipId}
+                    className={`status-segment status-${status} ${active ? 'active' : ''}`}
+                    disabled={disabled}
+                    onClick={() => void changeStatus(status)}
+                  >
+                    {STATUS_LABEL[status]}
+                  </button>
+                  <div id={tooltipId} className="status-tooltip" role="tooltip">
+                    {statusDescription(status, hasWorkday)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {!enteredToday && (
+            <button
+              type="button"
+              className="mini-action primary"
+              disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
+              title={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
+              onClick={() => onEnterToday(task.id)}
+            >
+              {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}
+            </button>
+          )}
         </div>
       </header>
 
