@@ -142,6 +142,13 @@ function complete(taskId, at = new Date()) {
         `INSERT INTO session (id, task_id, work_date, start_at, end_at, zero_length, close_reason, created_at)
          VALUES (?, ?, ?, ?, ?, 1, NULL, ?)`
       ).run(uuid(), taskId, workDate, ts, ts, ts);
+      if (db().prepare('SELECT 1 AS x FROM workday WHERE work_date = ?').get(workDate)) {
+        db().prepare(
+          `INSERT INTO work_log (id, task_id, work_date, created_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT (task_id, work_date) DO NOTHING`
+        ).run(uuid(), taskId, workDate, ts);
+      }
     }
     touch(taskId, 'done', ts);
     history(taskId, task.status, 'done', 'complete', ts);

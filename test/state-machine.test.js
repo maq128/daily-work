@@ -55,6 +55,8 @@ test('R1 · 标记完成配对未配对段；从待处理直接完成补零长�
   assert.equal(s[0].zero_length, 1);
   assert.equal(s[0].work_date, '2026-12-21');
   assert.equal(s[0].close_reason, null);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(b.id, '2026-12-21').n, 1, '当天已开工时补上今天的工作日引用');
 });
 
 test('重开 · 已处理再次排入今天 → 记新开始时间，历史时段保留（§3.3）', () => {
