@@ -792,10 +792,16 @@ describe('M2 三面板交互', () => {
     expect(todayDrawer).not.toBeNull();
     expect(todayDrawer).toHaveClass('today');
     expect(within(todayDrawer!).getByText('今天')).toBeInTheDocument();
+    expect(todayDrawer!.querySelector('.day-body-shell')).toHaveClass('open');
     await user.click(dateButton);
     expect(dateButton).toHaveAttribute('aria-expanded', 'false');
     expect(todayDrawer).toHaveClass('today');
     expect(within(todayDrawer!).getByText('今天')).toBeInTheDocument();
+    expect(todayDrawer!.querySelector('.day-body-shell')).not.toHaveClass('open');
+    expect(todayDrawer!.querySelector('.day-body-shell')).toHaveAttribute('aria-hidden', 'true');
+    await waitFor(() => expect(todayDrawer!.querySelector('.day-body-shell')).not.toBeInTheDocument());
+    await user.click(dateButton);
+    await waitFor(() => expect(todayDrawer!.querySelector('.day-body-shell')).toHaveClass('open'));
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'PUT' && Object.prototype.hasOwnProperty.call(call.body ?? {}, 'bOpenDate')
     ))).toBe(true));

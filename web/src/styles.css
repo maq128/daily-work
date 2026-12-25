@@ -1247,15 +1247,49 @@ button {
   text-align: right;
 }
 
+.day-body-shell {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.day-body-shell.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.day-body-clip {
+  min-height: 0;
+  overflow: hidden;
+}
+
 .day-body {
   padding: 0 9px 9px 25px;
   border-top: 1px solid #edf0f3;
+  transform: translateY(-4px);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.day-body-shell.open .day-body {
+  transform: translateY(0);
 }
 
 .day-opened {
   margin: 7px 0;
   color: #89939d;
   font-size: 9px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day-body-shell,
+  .day-body {
+    transition: none;
+  }
 }
 
 .detail-empty {

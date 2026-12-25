@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { formatDateLabel, formatDateTime, STATUS_LABEL } from './format';
 import { TaskTagBadges } from './TaskTags';
 import type { BoardResponse, TaskSummary, WorkdayGroup } from './types';
@@ -59,6 +60,119 @@ function TaskRow({
   );
 }
 
+const DRAWER_TRANSITION_MS = 220;
+
+function DayDrawer({
+  day,
+  expanded,
+  isToday,
+  focusTaskId,
+  actionBusy,
+  onToggleDate,
+  onSelectTask,
+  onRemoveWorkLog,
+}: {
+  day: WorkdayGroup;
+  expanded: boolean;
+  isToday: boolean;
+  focusTaskId: string | null;
+  actionBusy: string | null;
+  onToggleDate: (date: string) => void;
+  onSelectTask: (id: string, status: TaskSummary['status']) => void;
+  onRemoveWorkLog: (workLogId: string, taskId: string) => void;
+}) {
+  const [rendered, setRendered] = useState(expanded);
+  const [open, setOpen] = useState(expanded);
+
+  useEffect(() => {
+    let timer: number | null = null;
+    let frame1: number | null = null;
+    let frame2: number | null = null;
+    const nextFrame = (callback: () => void) => (
+      typeof window.requestAnimationFrame === 'function'
+        ? window.requestAnimationFrame(callback)
+        : window.setTimeout(callback, 16)
+    );
+    const cancelFrame = (id: number) => {
+      if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(id);
+      else window.clearTimeout(id);
+    };
+
+    if (expanded) {
+      setRendered(true);
+      if (rendered) {
+        setOpen(true);
+      } else {
+        frame1 = nextFrame(() => {
+          frame1 = null;
+          frame2 = nextFrame(() => {
+            frame2 = null;
+            setOpen(true);
+          });
+        });
+      }
+    } else {
+      setOpen(false);
+      if (rendered) {
+        timer = window.setTimeout(() => {
+          timer = null;
+          setRendered(false);
+        }, DRAWER_TRANSITION_MS);
+      }
+    }
+
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      if (frame1 !== null) cancelFrame(frame1);
+      if (frame2 !== null) cancelFrame(frame2);
+    };
+  }, [expanded]);
+
+  return (
+    <section className={`day-drawer ${expanded ? 'expanded' : ''} ${isToday ? 'today' : ''}`}>
+      <button
+        type="button"
+        className="day-header"
+        aria-expanded={expanded}
+        onClick={() => onToggleDate(day.workDate)}
+      >
+        <span className="day-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+        <span className="day-date">{day.workDate}</span>
+        <span className="day-label">
+          {isToday ? <span className="today-tag">今天</span> : formatDateLabel(day.workDate)}
+        </span>
+        <span className="day-count">{day.items.length}</span>
+      </button>
+      {rendered && (
+        <div className={`day-body-shell ${open ? 'open' : ''}`} aria-hidden={!open}>
+          <div className="day-body-clip">
+            <div className="day-body">
+              <p className="day-opened">开工于 {formatDateTime(day.openAt)}</p>
+              {day.items.length === 0 ? (
+                <p className="queue-empty">当天还没有排入任务。</p>
+              ) : (
+                <div className="day-task-list">
+                  {day.items.map((task) => (
+                    <TaskRow
+                      key={task.id}
+                      task={task}
+                      focused={focusTaskId === task.id}
+                      workLogId={task.workLogId}
+                      actionBusy={actionBusy}
+                      onSelect={onSelectTask}
+                      onRemoveWorkLog={onRemoveWorkLog}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function WorkdayPanel({
   board,
   workdays,
@@ -105,43 +219,17 @@ export function WorkdayPanel({
           const expanded = expandedDate === day.workDate;
           const isToday = day.workDate === board?.today;
           return (
-            <section key={day.workDate} className={`day-drawer ${expanded ? 'expanded' : ''} ${isToday ? 'today' : ''}`}>
-              <button
-                type="button"
-                className="day-header"
-                aria-expanded={expanded}
-                onClick={() => onToggleDate(day.workDate)}
-              >
-                <span className="day-chevron" aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-                <span className="day-date">{day.workDate}</span>
-                <span className="day-label">
-                  {isToday ? <span className="today-tag">今天</span> : formatDateLabel(day.workDate)}
-                </span>
-                <span className="day-count">{day.items.length}</span>
-              </button>
-              {expanded && (
-                <div className="day-body">
-                  <p className="day-opened">开工于 {formatDateTime(day.openAt)}</p>
-                  {day.items.length === 0 ? (
-                    <p className="queue-empty">当天还没有排入任务。</p>
-                  ) : (
-                    <div className="day-task-list">
-                      {day.items.map((task) => (
-                        <TaskRow
-                          key={task.id}
-                          task={task}
-                          focused={focusTaskId === task.id}
-                          workLogId={task.workLogId}
-                          actionBusy={actionBusy}
-                          onSelect={onSelectTask}
-                          onRemoveWorkLog={onRemoveWorkLog}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
+            <DayDrawer
+              key={day.workDate}
+              day={day}
+              expanded={expanded}
+              isToday={isToday}
+              focusTaskId={focusTaskId}
+              actionBusy={actionBusy}
+              onToggleDate={onToggleDate}
+              onSelectTask={onSelectTask}
+              onRemoveWorkLog={onRemoveWorkLog}
+            />
           );
         })}
       </div>

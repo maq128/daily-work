@@ -160,6 +160,23 @@ try {
   await page.getByRole('button', { name: '开工', exact: true }).click();
   await page.getByText('今日已开工').waitFor();
 
+  const workdayPanel = page.getByLabel('每日任务情况');
+  const todayDrawerHeader = workdayPanel.locator('.day-header').first();
+  const drawerShell = workdayPanel.locator('.day-body-shell').first();
+  await drawerShell.waitFor();
+  const drawerTransition = await drawerShell.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { property: style.transitionProperty, duration: style.transitionDuration };
+  });
+  assert.match(drawerTransition.property, /grid-template-rows/);
+  assert.match(drawerTransition.duration, /0\.22s/);
+  await todayDrawerHeader.click();
+  await page.waitForTimeout(60);
+  assert.equal(await drawerShell.count(), 1);
+  await drawerShell.waitFor({ state: 'detached', timeout: 2000 });
+  await todayDrawerHeader.click();
+  await workdayPanel.locator('.day-body-shell.open').waitFor();
+
   await page.getByRole('button', { name: '同步收藏' }).click();
   await page.getByText('stub demo-stub-marker 待办内容').first().waitFor();
   await page.getByRole('button', { name: '转为任务' }).click();
