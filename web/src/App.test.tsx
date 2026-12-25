@@ -194,7 +194,7 @@ function installFetch(state: MockState) {
     const enterMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/enter$/);
     if (enterMatch && method === 'POST') {
       const id = decodeURIComponent(enterMatch[1]);
-      const open = { id: 's-open', startAt: '2026-12-22T02:10:00.000Z' };
+      const open = { id: 's-open', startAt: '2026-12-22T02:10:00.000Z', workDate: TODAY };
       const nextDetail = {
         ...state.detail,
         id,
@@ -503,6 +503,64 @@ describe('M2 三面板交互', () => {
 
     const writes = state.calls.filter((call) => call.method !== 'GET');
     expect(writes.every((call) => call.headers.get('x-dwq-request') === '1')).toBe(true);
+  });
+
+  it('已处理列表按是否在今天工作日中显示处理中或禁用已处理', async () => {
+    state.board.hasWorkday = true;
+    const doneToday = taskSummary({
+      id: 'done-today', title: '今天完成', status: 'done', workLogId: 'wl-today', workDate: TODAY,
+      openSession: { id: 's-done', startAt: '2026-12-22T02:00:00.000Z', workDate: TODAY },
+    });
+    const doneOld = taskSummary({
+      id: 'done-old', title: '历史完成', status: 'done', workLogId: null, workDate: null,
+    });
+    state.board.items = [doneToday];
+    state.tasks.done = [doneToday, doneOld];
+    state.workdays = [{ workDate: TODAY, openAt: '2026-12-22T02:00:00.000Z', closeAt: null, items: [doneToday] }];
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('tab', { name: /已处理/ }));
+    const todayCard = (await within(taskPanel).findByText('今天完成')).closest<HTMLElement>('.task-card');
+    const oldCard = within(taskPanel).getByText('历史完成').closest<HTMLElement>('.task-card');
+    expect(todayCard).not.toBeNull();
+    expect(oldCard).not.toBeNull();
+    const processButton = within(todayCard!).getByRole('button', { name: '处理中' });
+    expect(processButton).toBeDisabled();
+    expect(within(oldCard!).getByRole('button', { name: '已处理' })).toBeDisabled();
+    expect(state.calls.some((call) => call.method === 'POST' && call.url === '/api/tasks/done-today/enter')).toBe(false);
+  });
+
+  it('搁置列表中今天已有的任务显示处理中，其它任务仍可排入今天', async () => {
+    state.board.hasWorkday = true;
+    const holdToday = taskSummary({
+      id: 'hold-today', title: '今天搁置', status: 'hold', workLogId: 'wl-hold-today', workDate: TODAY,
+      openSession: { id: 's-hold', startAt: '2026-12-22T02:00:00.000Z', workDate: TODAY },
+    });
+    const holdOther = taskSummary({
+      id: 'hold-other', title: '历史搁置', status: 'hold', workLogId: null, workDate: null,
+    });
+    state.board.items = [holdToday];
+    state.tasks.hold = [holdToday, holdOther];
+    state.workdays = [{ workDate: TODAY, openAt: '2026-12-22T02:00:00.000Z', closeAt: null, items: [holdToday] }];
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('tab', { name: /搁置/ }));
+    const todayCard = (await within(taskPanel).findByText('今天搁置')).closest<HTMLElement>('.task-card');
+    const otherCard = within(taskPanel).getByText('历史搁置').closest<HTMLElement>('.task-card');
+    expect(todayCard).not.toBeNull();
+    expect(otherCard).not.toBeNull();
+    const processButton = within(todayCard!).getByRole('button', { name: '处理中' });
+    expect(processButton).toBeDisabled();
+    const enterButton = within(otherCard!).getByRole('button', { name: '排入今天' });
+    expect(enterButton).toBeEnabled();
+    await user.click(enterButton);
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'POST' && call.url === '/api/tasks/hold-other/enter'
+    ))).toBe(true));
   });
 
   it('标题、状态和备注均就地编辑并自动保存', async () => {

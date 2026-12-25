@@ -324,7 +324,7 @@ function shapeTask(row, extra = {}, taskTags = []) {
     updatedAt: row.updated_at,
     startedAt: open ? open.start_at : (done ? done.end_at : null),
     finishedAt: done ? done.end_at : null,
-    openSession: open ? { id: open.id, startAt: open.start_at } : null,
+    openSession: open ? { id: open.id, startAt: open.start_at, workDate: open.work_date } : null,
     favoriteCleared: Boolean(row.favorite_cleared),
     favorLater: Boolean(row.favor_later),
     tags: taskTags,

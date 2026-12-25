@@ -61,7 +61,7 @@ export interface TaskSummary {
   updatedAt: string;
   startedAt: string | null;
   finishedAt: string | null;
-  openSession: { id: string; startAt: string } | null;
+  openSession: { id: string; startAt: string; workDate: string } | null;
   favoriteCleared: boolean;
   favorLater: boolean;
   tags: TaskTag[];

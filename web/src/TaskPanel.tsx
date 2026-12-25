@@ -36,6 +36,7 @@ interface Props {
   onManualOpenChange: (open: boolean) => void;
   hasWorkday: boolean;
   enteredTodayIds: Set<string>;
+  activeTodayIds: Set<string>;
   onStatusChange: (status: TaskStatus) => void;
   onSortChange: (sort: 'updated' | 'created') => void;
   onFilterChange: (value: string) => void;
@@ -97,6 +98,7 @@ export function TaskPanel({
   onManualOpenChange,
   hasWorkday,
   enteredTodayIds,
+  activeTodayIds,
   onStatusChange,
   onSortChange,
   onFilterChange,
@@ -292,11 +294,33 @@ export function TaskPanel({
             <span>当前页签没有匹配项。</span>
           </div>
         )}
-        {!loading && tasks.map((task) => (
-          <article
-            key={task.id}
-            className={`task-card ${focusTaskId === task.id ? 'focused' : ''}`}
-          >
+        {!loading && tasks.map((task) => {
+          const enteredToday = enteredTodayIds.has(task.id);
+          const activeToday = activeTodayIds.has(task.id);
+          const enterBusy = actionBusy === `enter:${task.id}`;
+          let enterDisabled;
+          let enterTitle;
+          let enterLabel;
+          if (task.status === 'done') {
+            enterDisabled = true;
+            enterTitle = activeToday ? '任务今天处于活跃时段' : '任务已处理';
+            enterLabel = activeToday ? '处理中' : STATUS_LABEL[task.status];
+          } else if (task.status === 'hold') {
+            enterDisabled = activeToday ? true : (!hasWorkday || enterBusy);
+            enterTitle = activeToday
+              ? '任务今天处于活跃时段'
+              : hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」';
+            enterLabel = activeToday ? '处理中' : (enterBusy ? '排入中…' : '排入今天');
+          } else {
+            enterDisabled = !hasWorkday || enteredToday || enterBusy;
+            enterTitle = enteredToday ? '该任务已排入今天' : hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」';
+            enterLabel = enterBusy ? '排入中…' : enteredToday ? '已排入今天' : '排入今天';
+          }
+          return (
+            <article
+              key={task.id}
+              className={`task-card ${focusTaskId === task.id ? 'focused' : ''}`}
+            >
             <button
               type="button"
               className="task-card-main"
@@ -325,11 +349,11 @@ export function TaskPanel({
               <button
                 type="button"
                 className="mini-action primary"
-                disabled={!hasWorkday || enteredTodayIds.has(task.id) || actionBusy === `enter:${task.id}`}
-                title={enteredTodayIds.has(task.id) ? '该任务已排入今天' : hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
+                disabled={enterDisabled}
+                title={enterTitle}
                 onClick={() => onEnterToday(task.id)}
               >
-                {actionBusy === `enter:${task.id}` ? '排入中…' : enteredTodayIds.has(task.id) ? '已排入今天' : '排入今天'}
+                {enterLabel}
               </button>
               <button
                 type="button"
@@ -339,8 +363,9 @@ export function TaskPanel({
                 删除
               </button>
             </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </div>
 
       <div className="queue-tray">

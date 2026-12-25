@@ -377,6 +377,12 @@ export default function App() {
       .map((task) => task.id),
   ), [board]);
 
+  const activeTodayIds = useMemo(() => new Set(
+    (board?.items ?? [])
+      .filter((task) => task.openSession?.workDate === board?.today)
+      .map((task) => task.id),
+  ), [board]);
+
   const detailEnteredToday = Boolean(
     detail && board?.today && (
       enteredTodayIds.has(detail.id)
@@ -461,6 +467,7 @@ export default function App() {
           actionBusy={actionBusy}
           hasWorkday={Boolean(board?.hasWorkday)}
           enteredTodayIds={enteredTodayIds}
+          activeTodayIds={activeTodayIds}
           onStatusChange={(status) => void changeStatus(status)}
           onSortChange={setSort}
           onFilterChange={setFilter}
