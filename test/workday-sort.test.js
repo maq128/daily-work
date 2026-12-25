@@ -32,10 +32,14 @@ test('工作日任务：处理中优先，其余按完成时间倒序，未完�
 
   const hold = make('搁置');
   sm.enterWorkday(hold.id, day, D('07:00:00'));
+  sm.complete(hold.id, D('07:30:00'));
+  sm.enterWorkday(hold.id, day, D('07:40:00'));
   sm.hold(hold.id, D('08:00:00'));
 
   const todo = make('待处理');
   sm.enterWorkday(todo.id, day, D('08:30:00'));
+  sm.complete(todo.id, D('08:40:00'));
+  sm.enterWorkday(todo.id, day, D('08:50:00'));
   sm.setStatus(todo.id, 'todo', D('09:00:00'));
 
   const expected = ['处理中', '晚完成', '早完成', '待处理', '搁置'];

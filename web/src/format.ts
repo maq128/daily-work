@@ -37,6 +37,17 @@ export function formatFullDateTime(value: string | null | undefined): string {
   }).format(date);
 }
 
+export function formatTime(value: string | null | undefined): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(date);
+}
+
 export function formatDateLabel(workDate: string): string {
   const [year, month, day] = workDate.split('-').map(Number);
   const date = new Date(year, (month ?? 1) - 1, day ?? 1);

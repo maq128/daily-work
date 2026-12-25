@@ -11,12 +11,34 @@ const STATES = ['todo', 'doing', 'done', 'hold'];
 const uuid = () => crypto.randomUUID();
 const iso = (v) => (v instanceof Date ? v : new Date(v || Date.now())).toISOString();
 const fail = (code, message) => { throw Object.assign(new Error(message || code), { code, http: 400 }); };
+const DAY_ROLLOVER = 'day_rollover';
 
 const byId = (id) => db().prepare('SELECT * FROM task WHERE id = ?').get(id);
-const openSession = (taskId) => db().prepare('SELECT * FROM session WHERE task_id = ? AND end_at IS NULL').get(taskId);
+const openSession = (taskId) => db().prepare(
+  'SELECT * FROM session WHERE task_id = ? AND end_at IS NULL AND close_reason IS NULL'
+).get(taskId);
 const lastClosed = (taskId) => db().prepare(
   'SELECT end_at FROM session WHERE task_id = ? AND end_at IS NOT NULL ORDER BY end_at DESC LIMIT 1'
 ).get(taskId);
+const insertActiveSession = (taskId, workDate, at) => {
+  const ts = iso(at);
+  db().prepare(
+    `INSERT INTO session (id, task_id, work_date, start_at, end_at, zero_length, close_reason, created_at)
+     VALUES (?, ?, ?, ?, NULL, 0, NULL, ?)`
+  ).run(uuid(), taskId, workDate, ts, ts);
+};
+const rolloverSession = (sessionId) => {
+  db().prepare(
+    `UPDATE session SET close_reason = ?
+      WHERE id = ? AND end_at IS NULL AND close_reason IS NULL`
+  ).run(DAY_ROLLOVER, sessionId);
+};
+const deleteWorkLogIfEmpty = (taskId, workDate) => {
+  if (!workDate) return;
+  const remaining = db().prepare('SELECT COUNT(*) AS n FROM session WHERE task_id = ? AND work_date = ?')
+    .get(taskId, workDate).n;
+  if (remaining === 0) db().prepare('DELETE FROM work_log WHERE task_id = ? AND work_date = ?').run(taskId, workDate);
+};
 const cardMessage = (taskId) => db().prepare(
   `SELECT cm.*, tm.role
      FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
@@ -49,7 +71,7 @@ function createTask({ title, note = null, source = 'favorite', status = 'todo', 
     setTaskSql().run({ id, title: String(title).trim(), note, source, status, ts });
     // I1：doing 必须伴随未配对段
     if (status === 'doing') {
-      db().prepare('INSERT INTO session (id, task_id, start_at, created_at) VALUES (?, ?, ?, ?)').run(uuid(), id, ts, ts);
+      insertActiveSession(id, localDateStr(new Date(ts)), new Date(ts));
     }
     history(id, null, status, 'edit', ts);
     return byId(id);
@@ -76,10 +98,11 @@ function enterWorkday(taskId, workDate = localDateStr(new Date()), at = new Date
     if (!db().prepare('SELECT 1 AS x FROM workday WHERE work_date = ?').get(workDate)) {
       fail('NO_WORKDAY', '当天尚未开工，请先点「开工」');
     }
-    const hadOpen = Boolean(openSession(taskId));
-    // I2：仅当不存在未配对时段时才开新段 → 同日重复排入幂等、跨天自动排入不重复开段
-    if (!hadOpen) {
-      db().prepare('INSERT INTO session (id, task_id, start_at, created_at) VALUES (?, ?, ?, ?)').run(uuid(), taskId, ts, ts);
+    const active = openSession(taskId);
+    const hadOpen = Boolean(active);
+    if (!active || active.work_date !== workDate) {
+      if (active) rolloverSession(active.id);
+      insertActiveSession(taskId, workDate, new Date(ts));
     }
     // I3：同任务同日归一
     db().prepare(
@@ -103,17 +126,26 @@ function complete(taskId, at = new Date()) {
     const task = byId(taskId);
     if (!task) fail('TASK_NOT_FOUND');
     if (task.status === 'done') return { ...task, noop: true };
-    const open = openSession(taskId);
-    if (open) {
-      db().prepare('UPDATE session SET end_at = ? WHERE id = ?').run(ts, open.id);
+    const active = openSession(taskId);
+    const workDate = localDateStr(ts);
+    let openedZeroLength = false;
+    if (active && active.work_date === workDate) {
+      db().prepare('UPDATE session SET end_at = ? WHERE id = ?').run(ts, active.id);
+    } else if (active) {
+      rolloverSession(active.id);
+      openedZeroLength = true;
     } else {
-      // R1：补 start=end=now 的零长段（开始时间允许在 C 面板手工修正）
-      db().prepare('INSERT INTO session (id, task_id, start_at, end_at, zero_length, created_at) VALUES (?, ?, ?, ?, 1, ?)')
-        .run(uuid(), taskId, ts, ts, ts);
+      openedZeroLength = true;
+    }
+    if (openedZeroLength) {
+      db().prepare(
+        `INSERT INTO session (id, task_id, work_date, start_at, end_at, zero_length, close_reason, created_at)
+         VALUES (?, ?, ?, ?, ?, 1, NULL, ?)`
+      ).run(uuid(), taskId, workDate, ts, ts, ts);
     }
     touch(taskId, 'done', ts);
     history(taskId, task.status, 'done', 'complete', ts);
-    return { ...byId(taskId), openedZeroLength: !open };
+    return { ...byId(taskId), openedZeroLength };
   });
 }
 
@@ -123,13 +155,16 @@ function hold(taskId, at = new Date()) {
   return tx(() => {
     const task = byId(taskId);
     if (!task) fail('TASK_NOT_FOUND');
-    const open = openSession(taskId);
-    if (open) db().prepare('DELETE FROM session WHERE id = ?').run(open.id);
+    const active = openSession(taskId);
+    if (active) {
+      db().prepare('DELETE FROM session WHERE id = ?').run(active.id);
+      deleteWorkLogIfEmpty(taskId, active.work_date);
+    }
     if (task.status !== 'hold') {
       touch(taskId, 'hold', ts);
       history(taskId, task.status, 'hold', 'hold', ts);
     }
-    return { ...byId(taskId), sessionDeleted: Boolean(open) };
+    return { ...byId(taskId), sessionDeleted: Boolean(active) };
   });
 }
 
@@ -143,12 +178,15 @@ function setStatus(taskId, status, at = new Date()) {
   return tx(() => {
     const task = byId(taskId);
     if (!task) fail('TASK_NOT_FOUND');
-    if (task.status === 'todo' && !openSession(taskId)) return { ...task, noop: true };
-    const open = openSession(taskId);
-    if (open) db().prepare('UPDATE session SET end_at = ? WHERE id = ?').run(ts, open.id);
+    const active = openSession(taskId);
+    if (task.status === 'todo' && !active) return { ...task, noop: true };
+    if (active) {
+      db().prepare('DELETE FROM session WHERE id = ?').run(active.id);
+      deleteWorkLogIfEmpty(taskId, active.work_date);
+    }
     touch(taskId, 'todo', ts);
     history(taskId, task.status, 'todo', 'edit', ts);
-    return { ...byId(taskId), closedOpen: Boolean(open) };
+    return { ...byId(taskId), closedOpen: Boolean(active) };
   });
 }
 
@@ -158,9 +196,9 @@ function enrollOpenTasksInWorkday(workDate, at = new Date()) {
   if (!workday) return { workDate, scanned: 0, inserted: 0, skipped: true };
   const before = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE work_date = ?').get(workDate).n;
   const openRows = db().prepare(
-    `SELECT t.id AS task_id
+    `SELECT s.id AS session_id, s.task_id, s.work_date
        FROM session s JOIN task t ON t.id = s.task_id
-      WHERE s.end_at IS NULL
+      WHERE s.end_at IS NULL AND s.close_reason IS NULL AND t.status = 'doing'
       ORDER BY s.start_at ASC`
   ).all();
   const insert = db().prepare(
@@ -168,9 +206,47 @@ function enrollOpenTasksInWorkday(workDate, at = new Date()) {
      VALUES (?, ?, ?, ?)
      ON CONFLICT (task_id, work_date) DO NOTHING`
   );
-  for (const row of openRows) insert.run(uuid(), row.task_id, workDate, ts);
+  for (const row of openRows) {
+    insert.run(uuid(), row.task_id, workDate, ts);
+    if (row.work_date !== workDate) {
+      rolloverSession(row.session_id);
+      insertActiveSession(row.task_id, workDate, new Date(ts));
+    }
+  }
   const after = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE work_date = ?').get(workDate).n;
   return { workDate, scanned: openRows.length, inserted: after - before };
+}
+
+function carryPendingTasksInWorkday(workDate, at = new Date()) {
+  const ts = iso(at);
+  const previous = db().prepare(
+    'SELECT work_date FROM workday WHERE work_date < ? ORDER BY work_date DESC LIMIT 1'
+  ).get(workDate);
+  const before = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE work_date = ?').get(workDate).n;
+  if (previous) {
+    const pending = db().prepare(
+      `SELECT wl.task_id
+         FROM work_log wl JOIN task t ON t.id = wl.task_id
+        WHERE wl.work_date = ? AND t.status = 'todo'`
+    ).all(previous.work_date);
+    const insert = db().prepare(
+      `INSERT INTO work_log (id, task_id, work_date, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (task_id, work_date) DO NOTHING`
+    );
+    for (const row of pending) insert.run(uuid(), row.task_id, workDate, ts);
+  }
+  db().prepare(
+    `DELETE FROM work_log
+      WHERE work_date < ?
+        AND task_id IN (SELECT id FROM task WHERE status = 'todo')
+        AND NOT EXISTS (
+          SELECT 1 FROM session s
+           WHERE s.task_id = work_log.task_id AND s.work_date = work_log.work_date
+        )`
+  ).run(workDate);
+  const after = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE work_date = ?').get(workDate).n;
+  return after - before;
 }
 
 function enrollOpenTasks(workDate = localDateStr(new Date()), at = new Date()) {
@@ -186,6 +262,7 @@ function openWorkday(workDate = localDateStr(new Date()), at = new Date()) {
     db().prepare('INSERT INTO workday (id, work_date, open_at) VALUES (?, ?, ?) ON CONFLICT (work_date) DO NOTHING')
       .run(uuid(), workDate, ts);
     enrollOpenTasksInWorkday(workDate, at);
+    carryPendingTasksInWorkday(workDate, at);
     return db().prepare('SELECT * FROM workday WHERE work_date = ?').get(workDate);
   });
 }
@@ -218,9 +295,9 @@ function deleteWorkLog(workLogId, at = new Date()) {
     const remaining = db().prepare('SELECT COUNT(*) AS n FROM work_log WHERE task_id = ? AND work_date = ?')
       .get(log.task_id, log.work_date).n;
     let sessionDeleted = false;
-    const open = openSession(log.task_id);
-    if (remaining === 0 && open && localDateStr(open.start_at) === log.work_date) {
-      db().prepare('DELETE FROM session WHERE id = ?').run(open.id);
+    const active = openSession(log.task_id);
+    if (remaining === 0 && active && active.work_date === log.work_date) {
+      db().prepare('DELETE FROM session WHERE id = ?').run(active.id);
       sessionDeleted = true;
     }
     // I1 守护：doing 不能在没有未配对段的状态下存在
@@ -391,7 +468,9 @@ function detail(taskId) {
   const task = byId(taskId);
   if (!task) fail('TASK_NOT_FOUND');
   return tx(() => {
-    const sessions = db().prepare('SELECT * FROM session WHERE task_id = ? ORDER BY start_at DESC').all(taskId);
+    const sessions = db().prepare(
+      'SELECT * FROM session WHERE task_id = ? ORDER BY work_date DESC, start_at DESC'
+    ).all(taskId);
     const messages = db().prepare(
       `SELECT tm.role, cm.*
          FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
@@ -406,8 +485,10 @@ function detail(taskId) {
       ...shapeTask(task, {}, tags.tagsForTask(taskId)),
       allTags: tags.listTags(),
       sessions: sessions.map((s) => ({
-        id: s.id, startAt: s.start_at, endAt: s.end_at,
-        open: !s.end_at, zeroLength: Boolean(s.zero_length),
+        id: s.id, workDate: s.work_date, startAt: s.start_at, endAt: s.end_at,
+        open: s.end_at === null && s.close_reason === null,
+        closeReason: s.close_reason || null,
+        zeroLength: Boolean(s.zero_length),
       })),
       messages: messages.map((m) => ({
         id: m.id, openMessageId: m.open_message_id, openConversationId: m.open_conversation_id,

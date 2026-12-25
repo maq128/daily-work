@@ -202,7 +202,7 @@ function installFetch(state: MockState) {
         openSession: open,
         startedAt: open.startAt,
         updatedAt: '2026-12-22T02:10:00.000Z',
-        sessions: [{ ...open, endAt: null, open: true, zeroLength: false }],
+        sessions: [{ ...open, workDate: TODAY, endAt: null, open: true, closeReason: null, zeroLength: false }],
         workLogs: [{ id: 'wl-1', workDate: TODAY, createdAt: open.startAt }],
       };
       state.detail = nextDetail;
@@ -412,6 +412,48 @@ describe('M2 三面板交互', () => {
     expect(todayHeader).toHaveAttribute('aria-expanded', 'true');
     expect(document.querySelector('.day-drawer.expanded .day-task.focused')).not.toBeNull();
     expect(document.querySelectorAll('.day-drawer:not(.expanded) .day-task.focused')).toHaveLength(0);
+  });
+
+  it('C 区投入时段按记录展示，跨日和进行中结束为空，零长只显示一个时间点', async () => {
+    state.detail = taskDetail({
+      sessions: [
+        {
+          id: 's-active', workDate: TODAY, startAt: '2026-12-22T02:00:00.000Z',
+          endAt: null, open: true, closeReason: null, zeroLength: false,
+        },
+        {
+          id: 's-rollover', workDate: '2026-12-21', startAt: '2026-12-21T02:00:00.000Z',
+          endAt: null, open: false, closeReason: 'day_rollover', zeroLength: false,
+        },
+        {
+          id: 's-closed', workDate: TODAY, startAt: '2026-12-22T02:10:00.000Z',
+          endAt: '2026-12-22T04:30:00.000Z', open: false, closeReason: null, zeroLength: false,
+        },
+        {
+          id: 's-zero', workDate: TODAY, startAt: '2026-12-22T03:00:00.000Z',
+          endAt: '2026-12-22T03:00:00.000Z', open: false, closeReason: null, zeroLength: true,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    await user.click(within(screen.getByLabelText('任务列表')).getByRole('button', { name: /任务一/ }));
+    await findDetailTitle('任务一');
+    const rows = Array.from(screen.getByLabelText('任务详情').querySelectorAll<HTMLElement>('.session-row'));
+    expect(rows).toHaveLength(4);
+    expect(rows[0].querySelectorAll('time')).toHaveLength(1);
+    expect(rows[0]).toHaveTextContent('→');
+    expect(rows[0]).not.toHaveTextContent('进行中');
+    expect(rows[1].querySelectorAll('time')).toHaveLength(1);
+    expect(rows[1]).toHaveTextContent('→');
+    const closedTimes = rows[2].querySelectorAll('time');
+    expect(closedTimes).toHaveLength(2);
+    expect(closedTimes[0]).toHaveTextContent('/');
+    expect(closedTimes[1]).not.toHaveTextContent('/');
+    expect(rows[3].querySelectorAll('time')).toHaveLength(1);
+    expect(rows[3]).not.toHaveTextContent('→');
+    expect(rows[3]).not.toHaveTextContent('零长完成');
   });
 
   it('B 区选择任务时 A 区自动切换状态页签并高亮', async () => {

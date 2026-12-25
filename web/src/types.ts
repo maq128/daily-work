@@ -25,9 +25,11 @@ export interface MessageSnapshot {
 
 export interface SessionItem {
   id: string;
+  workDate: string;
   startAt: string;
   endAt: string | null;
   open: boolean;
+  closeReason: string | null;
   zeroLength: boolean;
 }
 

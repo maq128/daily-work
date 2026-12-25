@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { formatDateTime, formatFullDateTime, isImageMedia, STATUS_LABEL, STATUS_ORDER } from './format';
+import { formatDateTime, formatFullDateTime, formatTime, isImageMedia, STATUS_LABEL, STATUS_ORDER } from './format';
 import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
 import { TaskTagEditor } from './TaskTags';
@@ -346,9 +346,12 @@ export function TaskDetailPanel({
                   <div key={session.id} className={`session-row ${session.open ? 'open' : ''}`}>
                     <span className="session-dot" aria-hidden="true" />
                     <time>{formatDateTime(session.startAt)}</time>
-                    <span className="session-arrow">→</span>
-                    <time>{session.endAt ? formatDateTime(session.endAt) : '进行中'}</time>
-                    {session.zeroLength && <span className="session-tag">零长完成</span>}
+                    {!session.zeroLength && (
+                      <>
+                        <span className="session-arrow">→</span>
+                        {session.endAt && <time>{formatTime(session.endAt)}</time>}
+                      </>
+                    )}
                   </div>
                 ))}
               </div>

@@ -2168,12 +2168,6 @@ body.tag-dragging * {
   color: #98a2ab;
 }
 
-.session-tag {
-  margin-left: auto;
-  color: #8a6a44;
-  font-size: 9px;
-}
-
 .meta-list {
   margin: 0;
   display: grid;

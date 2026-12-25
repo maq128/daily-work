@@ -53,6 +53,8 @@ test('R1 · 标记完成配对未配对段；从待处理直接完成补零长�
   assert.equal(s.length, 1);
   assert.equal(s[0].start_at, s[0].end_at);
   assert.equal(s[0].zero_length, 1);
+  assert.equal(s[0].work_date, '2026-12-21');
+  assert.equal(s[0].close_reason, null);
 });
 
 test('重开 · 已处理再次排入今天 → 记新开始时间，历史时段保留（§3.3）', () => {
@@ -104,21 +106,26 @@ test('解除引用（FR-B4/§9.3-4）· 当天唯一引用才连带删段', () =
   assert.equal(sm.openSession(t.id), undefined);
 });
 
-test('解除引用（跨天场景）· 段不是当天开的就保留（FR-B4 后半）', () => {
+test('解除引用（跨天场景）· 删除当天活跃段并回到待处理', () => {
   const t = mk('跨天删引用');
   sm.openWorkday('2026-12-26', D('2026-12-26T00:10:00Z'));
-  sm.enterWorkday(t.id, '2026-12-26', D('2026-12-26T01:00:00Z'));  // 段在 26 号开
+  sm.enterWorkday(t.id, '2026-12-26', D('2026-12-26T01:00:00Z'));
   sm.openWorkday('2026-12-27', D('2026-12-27T00:10:00Z'));
-  sm.enterWorkday(t.id, '2026-12-27', D('2026-12-27T01:00:00Z'));  // 27 号归一，不新开段
+  sm.enterWorkday(t.id, '2026-12-27', D('2026-12-27T01:00:00Z'));
 
   const log27 = dbm.db().prepare('SELECT id FROM work_log WHERE task_id = ? AND work_date = ?').get(t.id, '2026-12-27');
   const res = sm.deleteWorkLog(log27.id);
-  assert.equal(res.sessionDeleted, false, '未配对段 start 在 26 号 → 不删');
-  assert.equal(sm.byId(t.id).status, 'doing', '仍在处理中');
-  assert.equal(sm.openSession(t.id).start_at, '2026-12-26T01:00:00.000Z', '开始时间保持原值');
+  assert.equal(res.sessionDeleted, true);
+  assert.equal(sm.byId(t.id).status, 'todo');
+  assert.equal(sm.openSession(t.id), undefined);
+  const all = sessions(t.id);
+  assert.equal(all.length, 1);
+  assert.equal(all[0].work_date, '2026-12-26');
+  assert.equal(all[0].end_at, null);
+  assert.equal(all[0].close_reason, 'day_rollover');
 });
 
-test('跨天自动排入今天 · 保持未配对段且不重复开段', () => {
+test('跨天自动排入今天 · 上一工作日跨日结算，新工作日单独开段', () => {
   const t = mk('跨天自动排入');
   sm.openWorkday('2027-01-20', D('2027-01-20T00:30:00Z'));
   sm.enterWorkday(t.id, '2027-01-20', D('2027-01-20T01:00:00Z'));
@@ -129,8 +136,16 @@ test('跨天自动排入今天 · 保持未配对段且不重复开段', () => {
   assert.equal(b.items.some((x) => x.id === t.id), true, '新一天开工后自动进入今天的任务列表');
   assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
     .get(t.id, '2027-01-21').n, 1, '自动排入只创建一条今天的工作日志');
-  assert.equal(sm.openSession(t.id).start_at, '2027-01-20T01:00:00.000Z', '开始时间保持原值');
-  assert.equal(sessions(t.id).length, 1, '自动排入不重复开段（I2）');
+  const all = sessions(t.id);
+  assert.equal(all.length, 2);
+  assert.equal(all[0].work_date, '2027-01-20');
+  assert.equal(all[0].end_at, null);
+  assert.equal(all[0].close_reason, 'day_rollover');
+  assert.equal(all[1].work_date, '2027-01-21');
+  assert.equal(all[1].start_at, '2027-01-21T00:20:00.000Z');
+  assert.equal(all[1].end_at, null);
+  assert.equal(all[1].close_reason, null);
+  assert.equal(sm.openSession(t.id).start_at, '2027-01-21T00:20:00.000Z');
 });
 
 test('今天未开工时不会自动排入任务', () => {
@@ -144,15 +159,15 @@ test('今天未开工时不会自动排入任务', () => {
     .get(t.id, '2027-02-23').n, 0);
 });
 
-test('同一天重复开工不会把已移出的处理中任务再次排入', () => {
+test('同一天重复开工不会把已移出的任务再次排入', () => {
   const t = mk('移出后不重排');
   sm.openWorkday('2027-03-29', D('2027-03-29T00:20:00Z'));
   sm.enterWorkday(t.id, '2027-03-29', D('2027-03-29T01:00:00Z'));
   sm.openWorkday('2027-03-30', D('2027-03-30T00:20:00Z'));
   const log = dbm.db().prepare('SELECT id FROM work_log WHERE task_id = ? AND work_date = ?').get(t.id, '2027-03-30');
   const removed = sm.deleteWorkLog(log.id, D('2027-03-30T02:00:00Z'));
-  assert.equal(removed.sessionDeleted, false);
-  assert.equal(sm.byId(t.id).status, 'doing');
+  assert.equal(removed.sessionDeleted, true);
+  assert.equal(sm.byId(t.id).status, 'todo');
   sm.openWorkday('2027-03-30', D('2027-03-30T03:00:00Z'));
   assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
     .get(t.id, '2027-03-30').n, 0, '重复开工只返回既有工作日，不再自动补入');
@@ -170,6 +185,63 @@ test('setStatus 派生一致性 · doing 只能由排入今天产生（I1）', (
   sm.setStatus(t.id, 'hold');
   assert.equal(sm.openSession(t.id), undefined, 'hold 不得留下未配对段');
   assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM status_history WHERE task_id = ?').get(t.id).n >= 2, true, 'I5 历史');
+});
+
+test('待处理和搁置删除活跃时段；当天无其它时段时移出工作日', () => {
+  sm.openWorkday('2026-12-29', D('2026-12-29T00:10:00Z'));
+  const todo = mk('转待处理');
+  sm.enterWorkday(todo.id, '2026-12-29', D('2026-12-29T01:00:00Z'));
+  sm.setStatus(todo.id, 'todo', D('2026-12-29T01:20:00Z'));
+  assert.equal(sessions(todo.id).length, 0);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ?').get(todo.id).n, 0);
+
+  const held = mk('转搁置');
+  sm.enterWorkday(held.id, '2026-12-29', D('2026-12-29T02:00:00Z'));
+  sm.hold(held.id, D('2026-12-29T02:20:00Z'));
+  assert.equal(sessions(held.id).length, 0);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ?').get(held.id).n, 0);
+});
+
+test('同一天可有多条时段；有待处理历史时段时保留工作日引用', () => {
+  const day = '2026-12-30';
+  sm.openWorkday(day, D('2026-12-30T00:10:00Z'));
+  const t = mk('同日多段');
+  sm.enterWorkday(t.id, day, D('2026-12-30T01:00:00Z'));
+  sm.complete(t.id, D('2026-12-30T02:00:00Z'));
+  sm.enterWorkday(t.id, day, D('2026-12-30T03:00:00Z'));
+  sm.setStatus(t.id, 'todo', D('2026-12-30T03:30:00Z'));
+  assert.equal(sessions(t.id).length, 1);
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?').get(t.id, day).n, 1);
+  sm.enterWorkday(t.id, day, D('2026-12-30T04:00:00Z'));
+  sm.complete(t.id, D('2026-12-30T05:00:00Z'));
+  const all = sessions(t.id);
+  assert.equal(all.length, 2);
+  assert.deepEqual(all.map((s) => s.work_date), [day, day]);
+  assert.equal(all.every((s) => s.end_at !== null), true);
+});
+
+test('新工作日延续上一工作日的待处理任务，并清理更早的无时段引用', () => {
+  sm.openWorkday('2027-01-04', D('2027-01-04T00:10:00Z'));
+  const historical = mk('有待处理历史');
+  sm.enterWorkday(historical.id, '2027-01-04', D('2027-01-04T01:00:00Z'));
+  sm.complete(historical.id, D('2027-01-04T02:00:00Z'));
+  sm.setStatus(historical.id, 'todo', D('2027-01-04T02:10:00Z'));
+
+  const pendingOnly = mk('仅待处理引用');
+  dbm.db().prepare('INSERT INTO work_log (id, task_id, work_date, created_at) VALUES (?, ?, ?, ?)')
+    .run('pending-only-log', pendingOnly.id, '2027-01-04', '2027-01-04T03:00:00.000Z');
+
+  sm.openWorkday('2027-01-05', D('2027-01-05T00:10:00Z'));
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(historical.id, '2027-01-04').n, 1, '有时段的历史引用保留');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(historical.id, '2027-01-05').n, 1, '待处理任务延续到新工作日');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM session WHERE task_id = ? AND work_date = ?')
+    .get(historical.id, '2027-01-05').n, 0, '待处理延续不创建时段');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(pendingOnly.id, '2027-01-04').n, 0, '旧日无时段引用移除');
+  assert.equal(dbm.db().prepare('SELECT COUNT(*) n FROM work_log WHERE task_id = ? AND work_date = ?')
+    .get(pendingOnly.id, '2027-01-05').n, 1);
 });
 
 test('开工幂等（FR-B5）', () => {
