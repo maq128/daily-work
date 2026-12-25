@@ -17,6 +17,8 @@ interface Props {
   currentTaskId: string | null;
   loading: boolean;
   actionBusy: string | null;
+  manualOpen: boolean;
+  onManualOpenChange: (open: boolean) => void;
   hasWorkday: boolean;
   enteredTodayIds: Set<string>;
   onStatusChange: (status: TaskStatus) => void;
@@ -76,6 +78,8 @@ export function TaskPanel({
   currentTaskId,
   loading,
   actionBusy,
+  manualOpen,
+  onManualOpenChange,
   hasWorkday,
   enteredTodayIds,
   onStatusChange,
@@ -94,7 +98,6 @@ export function TaskPanel({
   const [convertEnterToday, setConvertEnterToday] = useState(false);
   const [convertKeepFavorite, setConvertKeepFavorite] = useState(false);
   const convertTitleRef = useRef<HTMLInputElement>(null);
-  const [manualOpen, setManualOpen] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
   const manualTitleRef = useRef<HTMLInputElement>(null);
@@ -146,14 +149,10 @@ export function TaskPanel({
       enterToday: hasWorkday && submitter?.value === 'today',
     });
     if (id) {
-      setManualOpen(false);
+      onManualOpenChange(false);
       setManualTitle('');
       setManualNote('');
     }
-  };
-
-  const toggleManual = () => {
-    setManualOpen(!manualOpen);
   };
 
   const openDelete = (task: TaskSummary) => {
@@ -180,12 +179,6 @@ export function TaskPanel({
 
   return (
     <section className="panel task-panel" aria-label="任务列表">
-      <div className="panel-heading-actions">
-        <button type="button" className="mini-action primary" onClick={toggleManual}>
-          {manualOpen ? '收起' : '新建任务'}
-        </button>
-      </div>
-
       {manualOpen && (
         <form className="manual-task-form" aria-label="新建任务" onSubmit={(event) => void submitManual(event)}>
           <label className="manual-title-field">
@@ -194,7 +187,7 @@ export function TaskPanel({
               ref={manualTitleRef}
               value={manualTitle}
               onChange={(event) => setManualTitle(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Escape') setManualOpen(false); }}
+              onKeyDown={(event) => { if (event.key === 'Escape') onManualOpenChange(false); }}
               placeholder="例如：整理本周待跟进事项"
               required
             />
@@ -205,7 +198,7 @@ export function TaskPanel({
               value={manualNote}
               rows={2}
               onChange={(event) => setManualNote(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Escape') setManualOpen(false); }}
+              onKeyDown={(event) => { if (event.key === 'Escape') onManualOpenChange(false); }}
               placeholder="可选"
             />
           </label>
@@ -229,7 +222,7 @@ export function TaskPanel({
             >
               排入今天
             </button>
-            <button type="button" className="mini-action" onClick={() => setManualOpen(false)}>取消</button>
+            <button type="button" className="mini-action" onClick={() => onManualOpenChange(false)}>取消</button>
           </div>
         </form>
       )}

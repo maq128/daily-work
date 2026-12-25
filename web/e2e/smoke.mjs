@@ -150,6 +150,46 @@ try {
 
   await page.goto(base, { waitUntil: 'networkidle' });
   await page.getByRole('heading', { name: '日常清单' }).waitFor();
+  const topbar = page.locator('.topbar');
+  assert.equal(await topbar.getByRole('button', { name: /刷新/ }).count(), 0);
+  assert.equal(await topbar.getByText(/待归类/).count(), 0);
+  const syncButton = topbar.getByRole('button', { name: '同步收藏' });
+  const newTaskButton = topbar.getByRole('button', { name: '新建任务' });
+  const syncStyle = await syncButton.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { backgroundColor: style.backgroundColor, borderColor: style.borderColor };
+  });
+  const syncRgb = syncStyle.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  assert.ok(syncRgb[2] > syncRgb[0] && syncRgb[2] > syncRgb[1]);
+  assert.equal(syncStyle.borderColor, 'rgb(59, 151, 238)');
+  const queueTray = page.locator('.queue-tray');
+  const queueTrayStyle = await queueTray.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { backgroundColor: style.backgroundColor, borderColor: style.borderColor };
+  });
+  const queueBackgroundRgb = queueTrayStyle.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  assert.ok(queueBackgroundRgb[2] > queueBackgroundRgb[0] && queueBackgroundRgb[2] > queueBackgroundRgb[1]);
+  assert.equal(queueTrayStyle.borderColor, 'rgb(195, 221, 248)');
+  const syncBox = await syncButton.boundingBox();
+  const newTaskBox = await newTaskButton.boundingBox();
+  assert.ok(syncBox && newTaskBox && newTaskBox.x < syncBox.x);
+  assert.equal(await newTaskButton.locator('.new-task-plus').count(), 1);
+  const newTaskButtonStyle = await newTaskButton.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { backgroundColor: style.backgroundColor, borderColor: style.borderColor };
+  });
+  await newTaskButton.click();
+  const manualForm = page.getByRole('form', { name: '新建任务' });
+  await manualForm.waitFor();
+  assert.equal(await page.locator('.task-panel .manual-task-form').count(), 1);
+  const manualFormStyle = await manualForm.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { backgroundColor: style.backgroundColor, borderColor: style.borderColor };
+  });
+  assert.equal(manualFormStyle.backgroundColor, newTaskButtonStyle.backgroundColor);
+  assert.equal(manualFormStyle.borderColor, newTaskButtonStyle.borderColor);
+  await manualForm.getByRole('button', { name: '取消' }).click();
+  await manualForm.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '开工', exact: true }).waitFor();
   for (const width of [1440, 1200, 1024, 900, 800, 700]) {
     await page.setViewportSize({ width, height: 900 });
@@ -386,6 +426,19 @@ try {
   const snapshotHandoff = detail.locator('.message-card').getByRole('button', { name: '复制定位词并打开原群' });
   const snapshotTooltip = detail.getByRole('tooltip');
   assert.equal(await snapshotHandoff.count(), 1);
+  const snapshotCardStyle = await detail.locator('.message-card').first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { backgroundColor: style.backgroundColor, borderColor: style.borderColor };
+  });
+  const snapshotCardRgb = snapshotCardStyle.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  assert.ok(snapshotCardRgb[2] > snapshotCardRgb[0] && snapshotCardRgb[2] > snapshotCardRgb[1]);
+  assert.equal(snapshotCardStyle.borderColor, 'rgb(200, 224, 248)');
+  const handoffIdleStyle = await snapshotHandoff.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, backgroundColor: style.backgroundColor };
+  });
+  const handoffIdleRgb = handoffIdleStyle.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  assert.ok(handoffIdleRgb[2] > handoffIdleRgb[0] && handoffIdleRgb[2] > handoffIdleRgb[1]);
   await snapshotHandoff.hover();
   await snapshotTooltip.waitFor({ state: 'visible' });
   const handoffHoverStyle = await snapshotHandoff.evaluate((element) => {

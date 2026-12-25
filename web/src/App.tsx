@@ -49,6 +49,7 @@ export default function App() {
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
   const [loadingTasks, setLoadingTasks] = useState(true);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
@@ -394,16 +395,17 @@ export default function App() {
           </div>
         </div>
         <div className="topbar-actions">
-          {board && (
-            <span className="queue-summary">
-              待归类 <strong>{board.queueCount}</strong>
-            </span>
-          )}
+          <button
+            type="button"
+            className={`new-task-button ${manualOpen ? 'active' : ''}`}
+            aria-expanded={manualOpen}
+            onClick={() => setManualOpen((current) => !current)}
+          >
+            <span>{manualOpen ? '收起' : '新建任务'}</span>
+            <span className="new-task-plus" aria-hidden="true" />
+          </button>
           <button type="button" className="sync-button" onClick={() => void syncQueue()} disabled={syncing || refreshing}>
             {syncing ? '同步中…' : '同步收藏'}
-          </button>
-          <button type="button" className="refresh-button" onClick={() => void refreshAll()} disabled={refreshing}>
-            {refreshing ? '刷新中…' : '刷新'}
           </button>
         </div>
       </header>
@@ -467,6 +469,8 @@ export default function App() {
           onConvert={(payload) => convertQueueItem(payload)}
           onIgnore={(id) => void ignoreQueueItem(id)}
           onAttachToCurrentTask={(openMessageId) => void attachMessage(openMessageId)}
+          manualOpen={manualOpen}
+          onManualOpenChange={setManualOpen}
           onCreateManual={createManualTask}
           onDeleteTask={deleteTask}
         />

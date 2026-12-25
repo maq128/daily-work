@@ -668,13 +668,18 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     expect(within(taskPanel).queryByText(/\d+\s*项/)).not.toBeInTheDocument();
-    const newTaskButton = within(taskPanel).getByRole('button', { name: '新建任务' });
+    const topbar = screen.getByRole('banner');
+    expect(within(topbar).queryByRole('button', { name: /刷新/ })).not.toBeInTheDocument();
+    expect(within(topbar).queryByText(/待归类/)).not.toBeInTheDocument();
+    const syncButton = within(topbar).getByRole('button', { name: '同步收藏' });
+    const newTaskButton = within(topbar).getByRole('button', { name: '新建任务' });
+    expect(newTaskButton.compareDocumentPosition(syncButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(newTaskButton.lastElementChild).toHaveClass('new-task-plus');
+    expect(newTaskButton.querySelector('.new-task-plus')).toBeInTheDocument();
     await user.click(newTaskButton);
     const form = screen.getByRole('form', { name: '新建任务' });
     const heading = within(taskPanel).getByRole('heading', { name: '日常清单' });
-    const buttonRow = newTaskButton.parentElement;
-    expect(buttonRow).not.toBeNull();
-    expect(buttonRow!.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(taskPanel.contains(form)).toBe(true);
     expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const titleInput = within(form).getByLabelText('任务标题');
     expect(titleInput).toHaveFocus();
@@ -701,8 +706,7 @@ describe('M2 三面板交互', () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
-    const taskPanel = screen.getByLabelText('任务列表');
-    await user.click(within(taskPanel).getByRole('button', { name: '新建任务' }));
+    await user.click(within(screen.getByRole('banner')).getByRole('button', { name: '新建任务' }));
     const form = screen.getByRole('form', { name: '新建任务' });
     await user.type(within(form).getByLabelText('任务标题'), '今天要做的任务');
     await user.click(within(form).getByRole('button', { name: '排入今天' }));
@@ -719,7 +723,7 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
 
-    await user.click(within(taskPanel).getByRole('button', { name: '新建任务' }));
+    await user.click(within(screen.getByRole('banner')).getByRole('button', { name: '新建任务' }));
     const manualTitle = within(taskPanel).getByLabelText('任务标题');
     await user.type(manualTitle, '临时草稿');
     await user.keyboard('{Escape}');
