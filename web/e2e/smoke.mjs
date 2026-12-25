@@ -149,11 +149,13 @@ try {
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   await page.goto(base, { waitUntil: 'networkidle' });
-  await page.getByRole('heading', { name: '日常清单' }).waitFor();
+  await page.getByRole('heading', { name: '任务清单' }).waitFor();
+  assert.equal(await page.locator('.task-panel .panel-heading .eyebrow').count(), 0);
+  assert.equal(await page.locator('.workday-panel .panel-heading .eyebrow').count(), 0);
   const topbar = page.locator('.topbar');
   assert.equal(await topbar.getByRole('button', { name: /刷新/ }).count(), 0);
   assert.equal(await topbar.getByText(/待归类/).count(), 0);
-  const syncButton = topbar.getByRole('button', { name: '同步收藏' });
+  const syncButton = topbar.getByRole('button', { name: '同步钉钉收藏' });
   const newTaskButton = topbar.getByRole('button', { name: '新建任务' });
   const syncStyle = await syncButton.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -217,14 +219,50 @@ try {
   await todayDrawerHeader.click();
   await workdayPanel.locator('.day-body-shell.open').waitFor();
 
-  await page.getByRole('button', { name: '同步收藏' }).click();
+  await page.getByRole('button', { name: '同步钉钉收藏' }).click();
   await page.getByText('stub demo-stub-marker 待办内容').first().waitFor();
+  const queueHeading = page.locator('.queue-heading');
+  assert.equal(await queueHeading.locator('.eyebrow').count(), 0);
+  assert.equal(await queueHeading.getByRole('heading', { name: '待归类钉钉收藏' }).textContent(), '待归类钉钉收藏');
+  const queueHeadingStyle = await queueHeading.evaluate((element) => {
+    const heading = element.querySelector('h2');
+    return {
+      headingSize: heading ? getComputedStyle(heading).fontSize : '',
+    };
+  });
+  assert.equal(queueHeadingStyle.headingSize, '14px');
+  const queueActions = page.locator('.queue-item .queue-actions').first();
+  await queueActions.getByRole('button', { name: '转为任务' }).hover();
+  const queueTooltip = queueActions.locator('.action-tooltip').first();
+  await queueTooltip.waitFor({ state: 'visible' });
+  assert.match(await queueTooltip.textContent(), /钉钉收藏/);
+  await page.mouse.move(1, 1);
+  await queueTooltip.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '转为任务' }).click();
+  const convertForm = page.getByRole('form', { name: '转为任务' });
+  assert.deepEqual(
+    await convertForm.locator('.convert-actions button').allTextContents(),
+    ['创建待处理任务', '排入今天', '取消'],
+  );
+  assert.equal(await convertForm.getByRole('checkbox', { name: '同时排入今天' }).count(), 0);
   await page.getByLabel('任务标题').fill('E2E 任务');
-  await page.getByRole('button', { name: '确认创建' }).click();
+  await convertForm.getByRole('button', { name: '创建待处理任务' }).click();
   const detail = page.getByLabel('任务详情');
   const titleInput = detail.getByLabel('任务标题');
   await titleInput.waitFor();
+  assert.deepEqual(await detail.locator('.section-sort-arrow').allTextContents(), ['↓', '↓']);
+  assert.deepEqual(
+    await detail.locator('.section-sort-arrow').evaluateAll((arrows) => arrows.map((arrow) => arrow.getAttribute('title'))),
+    ['按时间倒序', '按时间倒序'],
+  );
+  const arrowStyle = await detail.locator('.section-sort-arrow').first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, fontSize: style.fontSize, fontWeight: style.fontWeight, transform: style.transform };
+  });
+  assert.equal(arrowStyle.color, 'rgb(47, 59, 70)');
+  assert.equal(arrowStyle.fontSize, '14px');
+  assert.equal(arrowStyle.fontWeight, '800');
+  assert.match(arrowStyle.transform, /^matrix\(1\.25/);
   assert.equal(await titleInput.inputValue(), 'E2E 任务');
   assert.equal(await page.locator('.task-panel .focus-badge').count(), 0);
   assert.equal(await detail.locator('.message-keyword').count(), 0);
@@ -516,7 +554,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
+  console.log('E2E PASS: 开工 → 同步钉钉收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

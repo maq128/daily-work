@@ -188,7 +188,6 @@ export function WorkdayPanel({
     <aside className="panel workday-panel" aria-label="每日任务情况">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">每日情况</p>
           <h2>工作日</h2>
         </div>
         {board?.hasWorkday ? (

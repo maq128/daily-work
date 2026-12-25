@@ -932,10 +932,6 @@ button {
   font-weight: 650;
 }
 
-.queue-heading .eyebrow {
-  color: #4d8ed5;
-}
-
 .queue-count {
   min-width: 25px;
   height: 25px;
@@ -1025,6 +1021,44 @@ button {
   gap: 5px;
   margin-top: 6px;
   flex-wrap: wrap;
+}
+
+.action-tooltip-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.hover-tooltip.action-tooltip {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: 0;
+  max-width: min(240px, calc(100vw - 32px));
+  transform: translateY(2px);
+}
+
+.hover-tooltip.action-tooltip::before {
+  top: auto;
+  bottom: -4px;
+  left: 16px;
+}
+
+.action-tooltip-anchor:hover .hover-tooltip,
+.action-tooltip-anchor:focus-within .hover-tooltip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.queue-actions .action-tooltip-anchor:nth-child(n + 3) .action-tooltip,
+.convert-actions .action-tooltip-anchor:nth-child(n + 2) .action-tooltip {
+  right: 0;
+  left: auto;
+}
+
+.queue-actions .action-tooltip-anchor:nth-child(n + 3) .action-tooltip::before,
+.convert-actions .action-tooltip-anchor:nth-child(n + 2) .action-tooltip::before {
+  right: 16px;
+  left: auto;
 }
 
 .convert-form {
@@ -2166,6 +2200,17 @@ body.tag-dragging * {
 
 .session-arrow {
   color: #98a2ab;
+}
+
+.section-sort-arrow {
+  display: inline-block;
+  margin-left: 5px;
+  color: #2f3b46;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  transform: scaleX(1.25);
+  transform-origin: center;
 }
 
 .meta-list {

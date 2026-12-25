@@ -440,7 +440,11 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     await user.click(within(screen.getByLabelText('任务列表')).getByRole('button', { name: /任务一/ }));
     await findDetailTitle('任务一');
-    const rows = Array.from(screen.getByLabelText('任务详情').querySelectorAll<HTMLElement>('.session-row'));
+    const detail = screen.getByLabelText('任务详情');
+    const sortArrows = Array.from(detail.querySelectorAll<HTMLElement>('.section-sort-arrow'));
+    expect(sortArrows.map((arrow) => arrow.textContent)).toEqual(['↓', '↓']);
+    expect(sortArrows.every((arrow) => arrow.getAttribute('title') === '按时间倒序')).toBe(true);
+    const rows = Array.from(detail.querySelectorAll<HTMLElement>('.session-row'));
     expect(rows).toHaveLength(4);
     expect(rows[0].querySelectorAll('time')).toHaveLength(1);
     expect(rows[0]).toHaveTextContent('→');
@@ -562,13 +566,17 @@ describe('M2 三面板交互', () => {
     expect(doingStatus).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('把待归类收藏转为任务并保留收藏', async () => {
+  it('把待归类钉钉收藏转为任务并保留收藏', async () => {
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: '转为任务' }));
     const convertTitle = within(taskPanel).getByLabelText('任务标题') as HTMLInputElement;
+    const convertForm = within(taskPanel).getByRole('form', { name: '转为任务' });
+    expect(Array.from(convertForm.querySelectorAll('.convert-actions button')).map((button) => button.textContent))
+      .toEqual(['创建待处理任务', '排入今天', '取消']);
+    expect(within(convertForm).queryByRole('checkbox', { name: '同时排入今天' })).not.toBeInTheDocument();
     expect(convertTitle).toHaveFocus();
     expect(convertTitle.selectionStart).toBe(0);
     expect(convertTitle.selectionEnd).toBe(convertTitle.value.length);
@@ -583,8 +591,25 @@ describe('M2 三面板交互', () => {
     expect(create?.body).toMatchObject({
       openMessageId: 'msg-q==',
       title: '新任务',
+      enterToday: false,
       keepFavorite: true,
     });
+  });
+
+  it('待归类钉钉收藏可直接创建并排入今天', async () => {
+    state.board.hasWorkday = true;
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    await user.click(within(taskPanel).getByRole('button', { name: '转为任务' }));
+    const form = within(taskPanel).getByRole('form', { name: '转为任务' });
+    const enterToday = within(form).getByRole('button', { name: '排入今天' });
+    expect(enterToday).toBeEnabled();
+    await user.click(enterToday);
+    await waitFor(() => expect(state.calls.some((call) => call.url === '/api/tasks' && call.method === 'POST')).toBe(true));
+    const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
+    expect(create?.body).toMatchObject({ openMessageId: 'msg-q==', enterToday: true });
   });
 
   it('忽略收藏并持久化分隔条默认比例', async () => {
@@ -709,6 +734,12 @@ describe('M2 三面板交互', () => {
       expect(metaRow!.compareDocumentPosition(contentRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(within(queueCard!).getAllByRole('button').map((button) => button.textContent))
         .toEqual(['转为任务', '关联到当前任务', '回原群', '忽略']);
+      const actionTips = Array.from(queueCard!.querySelectorAll('.action-tooltip')).map((tip) => tip.textContent);
+      expect(actionTips).toHaveLength(4);
+      expect(actionTips[0]).toContain('钉钉收藏');
+      expect(actionTips[1]).toContain('取消钉钉原生收藏');
+      expect(actionTips[2]).toContain('不修改钉钉收藏状态');
+      expect(actionTips[3]).toContain('不会取消或修改钉钉收藏');
       await user.click(within(queueCard!).getByRole('button', { name: '回原群' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例消息'));
       expect(fakePopup.location.href).toBe('/go/msg-q%3D%3D');
@@ -751,14 +782,16 @@ describe('M2 三面板交互', () => {
     const topbar = screen.getByRole('banner');
     expect(within(topbar).queryByRole('button', { name: /刷新/ })).not.toBeInTheDocument();
     expect(within(topbar).queryByText(/待归类/)).not.toBeInTheDocument();
-    const syncButton = within(topbar).getByRole('button', { name: '同步收藏' });
+    const syncButton = within(topbar).getByRole('button', { name: '同步钉钉收藏' });
     const newTaskButton = within(topbar).getByRole('button', { name: '新建任务' });
     expect(newTaskButton.compareDocumentPosition(syncButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(newTaskButton.lastElementChild).toHaveClass('new-task-plus');
     expect(newTaskButton.querySelector('.new-task-plus')).toBeInTheDocument();
     await user.click(newTaskButton);
     const form = screen.getByRole('form', { name: '新建任务' });
-    const heading = within(taskPanel).getByRole('heading', { name: '日常清单' });
+    const heading = within(taskPanel).getByRole('heading', { name: '任务清单' });
+    expect(taskPanel.querySelector('.panel-heading .eyebrow')).toBeNull();
+    expect(screen.getByLabelText('每日任务情况').querySelector('.panel-heading .eyebrow')).toBeNull();
     expect(taskPanel.contains(form)).toBe(true);
     expect(form.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const titleInput = within(form).getByLabelText('任务标题');
@@ -943,7 +976,7 @@ describe('M2 三面板交互', () => {
     expect(within(snapshot!).queryByRole('button')).not.toBeInTheDocument();
     const disabledAttach = within(taskPanel).getByRole('button', { name: '关联到当前任务' });
     expect(disabledAttach).toBeDisabled();
-    expect(within(disabledAttach.parentElement!).getAllByRole('button').map((button) => button.textContent))
+    expect(within(disabledAttach.closest<HTMLElement>('.queue-actions')!).getAllByRole('button').map((button) => button.textContent))
       .toEqual(['转为任务', '关联到当前任务', '回原群', '忽略']);
     await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
     await findDetailTitle('任务一');

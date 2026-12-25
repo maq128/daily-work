@@ -405,7 +405,7 @@ export default function App() {
             <span className="new-task-plus" aria-hidden="true" />
           </button>
           <button type="button" className="sync-button" onClick={() => void syncQueue()} disabled={syncing || refreshing}>
-            {syncing ? '同步中…' : '同步收藏'}
+            {syncing ? '同步中…' : '同步钉钉收藏'}
           </button>
         </div>
       </header>

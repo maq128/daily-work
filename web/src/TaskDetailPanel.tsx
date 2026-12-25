@@ -335,7 +335,10 @@ export function TaskDetailPanel({
 
           <section className="detail-section">
             <div className="section-heading-row">
-              <h3>投入时段</h3>
+              <h3>
+                投入时段
+                <span className="section-sort-arrow" title="按时间倒序" aria-label="按时间倒序">↓</span>
+              </h3>
               <span>{task.sessions.length} 段</span>
             </div>
             {task.sessions.length === 0 ? (
@@ -386,7 +389,10 @@ export function TaskDetailPanel({
 
           <section className="detail-section compact">
             <div className="section-heading-row">
-              <h3>状态历史</h3>
+              <h3>
+                状态历史
+                <span className="section-sort-arrow" title="按时间倒序" aria-label="按时间倒序">↓</span>
+              </h3>
               <span>{task.history.length} 条</span>
             </div>
             {task.history.length === 0 ? (
