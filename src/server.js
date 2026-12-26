@@ -91,14 +91,15 @@ app.get('/api/board', wrap((req, res) => {
 }));
 
 app.get('/api/tasks', wrap((req, res) => {
-  res.json({
-    items: sm.listTasks({
-      status: req.query.status ? String(req.query.status) : null,
-      q: req.query.q ? String(req.query.q) : '',
-      sort: req.query.sort === 'created' ? 'created' : 'updated',
-    }),
-  });
+  res.json(sm.listTasksView({
+    status: req.query.status ? String(req.query.status) : null,
+    q: req.query.q ? String(req.query.q) : '',
+    sort: req.query.sort === 'created' ? 'created' : 'updated',
+    tagId: req.query.tagId ? String(req.query.tagId) : '',
+  }));
 }));
+
+app.get('/api/tags', wrap((req, res) => res.json({ items: tags.listTags() })));
 
 app.get('/api/tasks/:id', wrap((req, res) => res.json(sm.detail(req.params.id))));
 

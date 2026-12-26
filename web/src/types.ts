@@ -126,6 +126,7 @@ export interface WorkdaysResponse {
 
 export interface TasksResponse {
   items: TaskSummary[];
+  counts: Partial<Record<TaskStatus, number>>;
 }
 
 export type SyncImportMode = 'seed' | 'fast-forward' | 'already-current' | 'overwrite-required';

@@ -435,6 +435,41 @@ try {
   assert.deepEqual(await detail.locator('.task-tag-display .task-tag').allTextContents(), ['紧急', '前端']);
   assert.deepEqual(await page.locator('.task-panel .task-card .task-tag').allTextContents(), ['紧急', '前端']);
 
+  const taskPanel = page.locator('.task-panel');
+  const searchInput = taskPanel.getByLabel('筛选所有页签');
+  const sortSelect = taskPanel.getByLabel('任务排序');
+  const statusTabs = taskPanel.getByRole('tablist', { name: '任务状态' });
+  const searchBox = await searchInput.boundingBox();
+  const sortBox = await sortSelect.boundingBox();
+  const tabsBox = await statusTabs.boundingBox();
+  assert.ok(searchBox && sortBox && tabsBox);
+  assert.ok(searchBox.y + searchBox.height <= tabsBox.y);
+  assert.ok(sortBox.y + sortBox.height <= tabsBox.y);
+  const tagFilterToggle = taskPanel.getByRole('button', { name: '按标签筛选' });
+  await tagFilterToggle.click();
+  const tagFilterList = taskPanel.getByRole('group', { name: '按标签筛选' });
+  assert.deepEqual(await tagFilterList.getByRole('button').allTextContents(), ['紧急', '前端']);
+  const urgentFilter = tagFilterList.getByRole('button', { name: '紧急' });
+  await urgentFilter.click();
+  assert.equal(await urgentFilter.getAttribute('aria-pressed'), 'true');
+  await searchInput.fill('绝对不存在的筛选词');
+  await taskPanel.getByText('当前筛选条件下没有匹配项。').waitFor();
+  await page.waitForFunction(() => (
+    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',') === '0,0,0,0'
+  ));
+  await searchInput.fill('');
+  await page.locator('.task-panel .task-card').waitFor();
+  await page.waitForFunction(() => (
+    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',') === '1,0,0,0'
+  ));
+  for (const width of [900, 800, 700]) {
+    await page.setViewportSize({ width, height: 900 });
+    await assertNoHorizontalOverflow(page, `标签筛选 ${width}px`);
+  }
+  await page.setViewportSize({ width: 1440, height: 980 });
+  await tagFilterToggle.click();
+  assert.equal(await tagFilterList.count(), 0);
+
   const statusGroup = detail.getByRole('radiogroup', { name: '任务状态' });
   assert.deepEqual(await statusGroup.getByRole('radio').allTextContents(), ['待处理', '处理中', '已处理', '搁置']);
   const doingStatus = statusGroup.getByRole('radio', { name: '处理中' });

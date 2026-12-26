@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { cancelHandoffClose } from './clipboard';
 import type { DesktopAction, DesktopConfig, DesktopDwsStatus } from './desktop';
-import type { BoardResponse, SyncImportPlan, TaskDetail, TaskSummary, WorkdayGroup } from './types';
+import type { BoardResponse, SyncImportPlan, TaskDetail, TaskSummary, TaskTag, WorkdayGroup } from './types';
 
 const TODAY = '2026-12-22';
 
@@ -71,6 +71,7 @@ interface MockState {
   workdays: WorkdayGroup[];
   tasks: Record<'todo' | 'doing' | 'done' | 'hold', TaskSummary[]>;
   detail: TaskDetail;
+  tags: TaskTag[];
   prefs: Record<string, unknown>;
   syncPlan?: SyncImportPlan;
   identityMissing?: boolean;
@@ -110,6 +111,7 @@ function makeState(): MockState {
     workdays: [],
     tasks: { todo: [task], doing: [], done: [], hold: [] },
     detail,
+    tags: [],
     prefs: { splitter: { vRatio: 0.34, hRatio: 0.57 } },
     calls: [],
   };
@@ -144,7 +146,20 @@ function installFetch(state: MockState) {
     }
     if (pathname === '/api/tasks' && method === 'GET') {
       const status = parsed.searchParams.get('status') as keyof MockState['tasks'];
-      return reply({ items: state.tasks[status] ?? [] });
+      const needle = (parsed.searchParams.get('q') || '').trim().toLowerCase();
+      const tagId = parsed.searchParams.get('tagId') || '';
+      const matching = Object.values(state.tasks).flat().filter((task) => {
+        if (tagId && !task.tags.some((tag) => tag.id === tagId)) return false;
+        if (!needle) return true;
+        return [task.title, task.note, task.cardMessage?.text]
+          .some((value) => String(value ?? '').toLowerCase().includes(needle));
+      });
+      const counts = { todo: 0, doing: 0, done: 0, hold: 0 };
+      for (const task of matching) counts[task.status] += 1;
+      return reply({
+        items: status ? matching.filter((task) => task.status === status) : matching,
+        counts,
+      });
     }
     if (pathname === '/api/workday/open' && method === 'POST') {
       state.board.hasWorkday = true;
@@ -273,12 +288,16 @@ function installFetch(state: MockState) {
         tags: task.id === id ? selectedTags : orderExisting(task.tags),
       });
       state.detail = { ...state.detail, id, allTags, tags: selectedTags };
+      state.tags = allTags.map(({ id: tagId, name }) => ({ id: tagId, name }));
       for (const status of ['todo', 'doing', 'done', 'hold'] as const) {
         state.tasks[status] = state.tasks[status].map(applyTags);
       }
       state.board.items = state.board.items.map(applyTags);
       state.workdays = state.workdays.map((day) => ({ ...day, items: day.items.map(applyTags) }));
       return reply(state.detail);
+    }
+    if (pathname === '/api/tags' && method === 'GET') {
+      return reply({ items: state.tags });
     }
     const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
     if (taskMatch && method === 'DELETE') {
@@ -981,6 +1000,108 @@ describe('M2 三面板交互', () => {
     expect(create?.body).toEqual({ title: '整理纯文本任务', note: '第一行\n第二行', enterToday: false });
   });
 
+  it('A 区搜索与排序位于页签上方，筛选结果跨页签更新数量', async () => {
+    const todoTask = taskSummary({ id: 't-todo', title: '整理周报' });
+    const doingTask = taskSummary({ id: 't-doing', status: 'doing', title: '编写代码', tags: [] });
+    const doneTask = taskSummary({
+      id: 't-done', status: 'done', title: '归档周报', workLogId: 'wl-done', workDate: '2026-12-21', tags: [],
+    });
+    state.tasks = { todo: [todoTask], doing: [doingTask], done: [doneTask], hold: [] };
+    state.detail = taskDetail(todoTask);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('整理周报');
+    const taskPanel = screen.getByLabelText('任务列表');
+    const search = within(taskPanel).getByLabelText('筛选所有页签');
+    const sort = within(taskPanel).getByLabelText('任务排序');
+    const tabs = within(taskPanel).getByRole('tablist', { name: '任务状态' });
+    expect(search.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(sort.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const countOf = (label: string) => {
+      const tab = within(tabs).getByRole('tab', { name: new RegExp(label) });
+      return tab.querySelector('.tab-count')?.textContent;
+    };
+    await waitFor(() => {
+      expect(countOf('待处理')).toBe('1');
+      expect(countOf('处理中')).toBe('1');
+      expect(countOf('已处理')).toBe('1');
+      expect(countOf('搁置')).toBe('0');
+    });
+
+    await user.type(search, '周报');
+    await waitFor(() => {
+      const last = state.calls.filter((call) => call.method === 'GET' && call.url.startsWith('/api/tasks?')).at(-1);
+      expect(new URLSearchParams(last?.url.split('?')[1]).get('q')).toBe('周报');
+      expect(countOf('待处理')).toBe('1');
+      expect(countOf('处理中')).toBe('0');
+      expect(countOf('已处理')).toBe('1');
+      expect(countOf('搁置')).toBe('0');
+    });
+    expect(within(taskPanel).queryByText('编写代码')).not.toBeInTheDocument();
+
+    await user.click(within(tabs).getByRole('tab', { name: /已处理/ }));
+    expect(await within(taskPanel).findByText('归档周报')).toBeInTheDocument();
+    expect(countOf('待处理')).toBe('1');
+    expect(countOf('已处理')).toBe('1');
+  });
+
+  it('A 区标签筛选列出全局标签，支持单选、再次点击取消和关闭清除', async () => {
+    const urgent: TaskTag = { id: 'tag-urgent', name: '紧急' };
+    const backend: TaskTag = { id: 'tag-backend', name: '后端' };
+    const todoTask = taskSummary({ id: 't-todo', title: '紧急周报', tags: [urgent] });
+    const doingTask = taskSummary({ id: 't-doing', status: 'doing', title: '后端开发', tags: [backend] });
+    const doneTask = taskSummary({ id: 't-done', status: 'done', title: '紧急发布', tags: [urgent, backend] });
+    state.tags = [urgent, backend];
+    state.tasks = { todo: [todoTask], doing: [doingTask], done: [doneTask], hold: [] };
+    state.detail = taskDetail(todoTask);
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('紧急周报');
+    const taskPanel = screen.getByLabelText('任务列表');
+    const toggle = within(taskPanel).getByRole('button', { name: '按标签筛选' });
+    expect(within(taskPanel).queryByRole('group', { name: '按标签筛选' })).not.toBeInTheDocument();
+    await user.click(toggle);
+    const tagGroup = within(taskPanel).getByRole('group', { name: '按标签筛选' });
+    expect(within(tagGroup).getAllByRole('button').map((button) => button.textContent)).toEqual(['紧急', '后端']);
+    const countOf = (label: string) => (
+      within(taskPanel).getByRole('tab', { name: new RegExp(label) }).querySelector('.tab-count')?.textContent
+    );
+    const lastTagId = () => {
+      const last = state.calls.filter((call) => call.method === 'GET' && call.url.startsWith('/api/tasks?')).at(-1);
+      return new URLSearchParams(last?.url.split('?')[1]).get('tagId');
+    };
+
+    const urgentButton = within(tagGroup).getByRole('button', { name: '紧急' });
+    await user.click(urgentButton);
+    await waitFor(() => {
+      expect(lastTagId()).toBe(urgent.id);
+      expect(countOf('待处理')).toBe('1');
+      expect(countOf('处理中')).toBe('0');
+      expect(countOf('已处理')).toBe('1');
+      expect(countOf('搁置')).toBe('0');
+    });
+    expect(urgentButton).toHaveAttribute('aria-pressed', 'true');
+    expect(within(taskPanel).queryByText('后端开发')).not.toBeInTheDocument();
+
+    await user.click(urgentButton);
+    await waitFor(() => {
+      expect(lastTagId()).toBeNull();
+      expect(countOf('处理中')).toBe('1');
+    });
+    expect(urgentButton).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(within(tagGroup).getByRole('button', { name: '后端' }));
+    await waitFor(() => expect(lastTagId()).toBe(backend.id));
+    await user.click(toggle);
+    expect(within(taskPanel).queryByRole('group', { name: '按标签筛选' })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(lastTagId()).toBeNull();
+      expect(countOf('处理中')).toBe('1');
+      expect(countOf('已处理')).toBe('1');
+    });
+  });
+
   it('新建任务表单可通过“排入今天”按钮直接创建并排入今天', async () => {
     state.board.hasWorkday = true;
     const user = userEvent.setup();
@@ -1240,6 +1361,10 @@ describe('M2 三面板交互', () => {
     await waitFor(() => expect(Array.from(
       screen.getByLabelText('任务列表').querySelectorAll('.task-card .task-tag'),
     ).map((tag) => tag.textContent)).toEqual(['紧急', '待评审', '新标签']));
+    await waitFor(() => expect(state.calls.some((call) => call.method === 'GET' && call.url === '/api/tags')).toBe(true));
+    await user.click(within(screen.getByLabelText('任务列表')).getByRole('button', { name: '按标签筛选' }));
+    expect(within(screen.getByRole('group', { name: '按标签筛选' })).getAllByRole('button')
+      .map((button) => button.textContent)).toEqual(['紧急', '待评审', '新标签']);
   });
 
   it('C 区标签编辑支持拖拽排序、强确认删除和取消不落库', async () => {

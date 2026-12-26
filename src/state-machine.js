@@ -400,18 +400,29 @@ function board({ today = localDateStr(new Date()) } = {}) {
   });
 }
 
-// A 面板：按状态、关键词和排序读取任务列表。
-function listTasks({ status = null, q = '', sort = 'updated' } = {}) {
+// A 面板：按状态、关键词、标签和排序读取任务列表，并返回过滤后的全状态数量。
+function listTasksView({ status = null, q = '', sort = 'updated', tagId = '' } = {}) {
   if (status !== null && status !== '' && !STATES.includes(status)) fail('BAD_STATE', `未知状态: ${status}`);
   const order = sort === 'created' ? 't.created_at DESC, t.id DESC' : 't.updated_at DESC, t.id DESC';
-  const rows = status
-    ? db().prepare(`SELECT t.* FROM task t WHERE t.status = ? ORDER BY ${order}`).all(status)
-    : db().prepare(`SELECT t.* FROM task t ORDER BY ${order}`).all();
+  const rows = db().prepare(`SELECT t.* FROM task t ORDER BY ${order}`).all();
   const needle = String(q || '').trim().toLowerCase();
-  const items = shapeTasks(rows);
-  if (!needle) return items;
-  return items.filter((t) => [t.title, t.note, t.cardMessage && t.cardMessage.text]
-    .some((v) => String(v || '').toLowerCase().includes(needle)));
+  const wantedTag = String(tagId || '').trim();
+  const filtered = shapeTasks(rows).filter((task) => {
+    if (wantedTag && !task.tags.some((tag) => tag.id === wantedTag)) return false;
+    if (!needle) return true;
+    return [task.title, task.note, task.cardMessage && task.cardMessage.text]
+      .some((value) => String(value || '').toLowerCase().includes(needle));
+  });
+  const counts = Object.fromEntries(STATES.map((state) => [state, 0]));
+  for (const task of filtered) counts[task.status] += 1;
+  return {
+    items: status ? filtered.filter((task) => task.status === status) : filtered,
+    counts,
+  };
+}
+
+function listTasks(options = {}) {
+  return listTasksView(options).items;
 }
 
 // B 面板：按日期倒序返回已开工日及其任务引用。
@@ -512,5 +523,5 @@ function detail(taskId) {
 
 module.exports = {
   STATES, createTask, setTitle, setStatus, updateTask, enterWorkday, complete, hold,
-  deleteWorkLog, deleteTask, openWorkday, enrollOpenTasks, board, listTasks, listWorkdays, detail, openSession, byId, cardMessage,
+  deleteWorkLog, deleteTask, openWorkday, enrollOpenTasks, board, listTasks, listTasksView, listWorkdays, detail, openSession, byId, cardMessage,
 };

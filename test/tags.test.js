@@ -56,6 +56,57 @@ test('标签按全局顺序展示，保存时原子更新选择、新增、重�
   assert.deepEqual(tags.listTags().map((tag) => tag.name), ['评审', '前端', '后端'], '删除任务不删除标签目录');
 });
 
+test('A 区关键词与标签过滤跨全部状态，并返回过滤后的页签数量', () => {
+  const todoTask = sm.createTask({ title: '整理周报', source: 'manual' });
+  const doingTask = sm.createTask({ title: '整理代码', source: 'manual' });
+  const holdTask = sm.createTask({ title: '回复客户', note: '等待周报确认', source: 'manual' });
+  const doneTask = sm.createTask({ title: '发布版本', source: 'manual' });
+
+  tags.saveForTask(todoTask.id, [
+    { id: null, name: '紧急', selected: true },
+    { id: null, name: '后端', selected: false },
+    { id: null, name: '周报', selected: true },
+  ]);
+  const [urgent, backend, weekly] = tags.listTags();
+  tags.saveForTask(doingTask.id, [
+    { id: urgent.id, name: urgent.name, selected: false },
+    { id: backend.id, name: backend.name, selected: true },
+    { id: weekly.id, name: weekly.name, selected: false },
+  ]);
+  tags.saveForTask(holdTask.id, [
+    { id: urgent.id, name: urgent.name, selected: true },
+    { id: backend.id, name: backend.name, selected: false },
+    { id: weekly.id, name: weekly.name, selected: false },
+  ]);
+  tags.saveForTask(doneTask.id, [
+    { id: urgent.id, name: urgent.name, selected: false },
+    { id: backend.id, name: backend.name, selected: true },
+    { id: weekly.id, name: weekly.name, selected: false },
+  ]);
+
+  sm.openWorkday('2026-12-21');
+  sm.enterWorkday(doingTask.id, '2026-12-21');
+  sm.hold(holdTask.id);
+  sm.complete(doneTask.id);
+
+  assert.deepEqual(tags.listTags().map((tag) => tag.name), ['紧急', '后端', '周报']);
+  const byText = sm.listTasksView({ status: 'todo', q: '周报' });
+  assert.deepEqual(byText.items.map((task) => task.id), [todoTask.id]);
+  assert.deepEqual(byText.counts, { todo: 1, doing: 0, done: 0, hold: 1 });
+
+  const byTag = sm.listTasksView({ status: 'todo', tagId: urgent.id });
+  assert.deepEqual(byTag.items.map((task) => task.id), [todoTask.id]);
+  assert.deepEqual(byTag.counts, { todo: 1, doing: 0, done: 0, hold: 1 });
+
+  const combined = sm.listTasksView({ status: 'hold', q: '周报', tagId: urgent.id });
+  assert.deepEqual(combined.items.map((task) => task.id), [holdTask.id]);
+  assert.deepEqual(combined.counts, { todo: 1, doing: 0, done: 0, hold: 1 });
+
+  const filteredAll = sm.listTasksView({ status: 'doing', tagId: backend.id });
+  assert.deepEqual(filteredAll.items.map((task) => task.id), [doingTask.id]);
+  assert.deepEqual(filteredAll.counts, { todo: 0, doing: 1, done: 1, hold: 0 });
+});
+
 test('标签名称与保存草稿校验失败时不落库', () => {
   const task = sm.createTask({ title: '校验标签', source: 'manual' });
   tags.saveForTask(task.id, [{ id: null, name: '已有', selected: true }]);

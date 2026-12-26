@@ -3,6 +3,7 @@ import type {
   SyncImportPlan,
   SyncImportResult,
   TaskDetail,
+  TaskTag,
   TasksResponse,
   TaskStatus,
   WorkdaysResponse,
@@ -58,11 +59,13 @@ export const api = {
     method: 'PUT',
     body: JSON.stringify(prefs),
   }),
-  tasks: (status: TaskStatus, sort: 'updated' | 'created', q = '') => {
+  tasks: (status: TaskStatus, sort: 'updated' | 'created', q = '', tagId = '') => {
     const params = new URLSearchParams({ status, sort });
     if (q.trim()) params.set('q', q.trim());
+    if (tagId) params.set('tagId', tagId);
     return request<TasksResponse>(`/api/tasks?${params.toString()}`);
   },
+  tags: () => request<{ items: TaskTag[] }>('/api/tags'),
   task: (id: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`),
   openWorkday: () => request<Record<string, unknown>>('/api/workday/open', { method: 'POST', body: '{}' }),
   enterToday: (id: string) => request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}/enter`, {

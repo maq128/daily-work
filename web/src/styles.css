@@ -768,12 +768,14 @@ button {
 
 .toolbar {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-bottom: 10px;
 }
 
 .search-input,
-.sort-select {
+.sort-select,
+.tag-filter-toggle {
   height: 32px;
   border: 1px solid #d6dce2;
   border-radius: 8px;
@@ -784,20 +786,96 @@ button {
 }
 
 .search-input {
-  flex: 1;
+  flex: 1 1 112px;
   min-width: 0;
   padding: 0 11px;
 }
 
 .sort-select {
+  flex: 0 0 auto;
   padding: 0 8px;
   color: #586573;
 }
 
+.tag-filter-toggle {
+  flex: 0 0 auto;
+  padding: 0 10px;
+  color: #4f6372;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 130ms ease, background 130ms ease, color 130ms ease, box-shadow 130ms ease;
+}
+
+.tag-filter-toggle:hover {
+  border-color: #9eb5c4;
+  background: #f5f9fc;
+  color: #284b68;
+}
+
+.tag-filter-toggle.active {
+  border-color: #4b9bea;
+  background: #e9f4ff;
+  color: #1c66b4;
+  box-shadow: 0 0 0 2px rgba(47, 143, 235, 0.1);
+}
+
 .search-input:focus,
-.sort-select:focus {
+.sort-select:focus,
+.tag-filter-toggle:focus-visible {
   border-color: #87afa9;
   box-shadow: 0 0 0 3px rgba(31, 111, 104, 0.1);
+}
+
+.tag-filter-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid #d5e1e9;
+  border-radius: 9px;
+  background: #f7fafc;
+}
+
+.tag-filter-chip {
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid #b8d4d0;
+  border-radius: 5px;
+  background: #e6f3f1;
+  color: #1f665f;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  box-shadow: 2px 2px 3px rgba(31, 111, 104, 0.14);
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.tag-filter-chip:hover {
+  border-color: #76a9a2;
+  background: #d5ebe8;
+}
+
+.tag-filter-chip.selected {
+  border-color: #236f67;
+  background: #236f67;
+  color: #fff;
+  box-shadow: 2px 2px 3px rgba(20, 79, 73, 0.22);
+}
+
+.tag-filter-chip:focus-visible {
+  outline: 2px solid rgba(35, 111, 103, 0.28);
+  outline-offset: 1px;
+}
+
+.tag-filter-empty {
+  color: #758592;
+  font-size: 11px;
 }
 
 .task-list {

@@ -13,6 +13,7 @@ import type {
   TaskDetail,
   TaskStatus,
   TaskSummary,
+  TaskTag,
   WorkdayGroup,
 } from './types';
 
@@ -46,6 +47,10 @@ export default function App() {
   const [board, setBoard] = useState<BoardResponse | null>(null);
   const [workdays, setWorkdays] = useState<WorkdayGroup[]>([]);
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
+  const [taskCounts, setTaskCounts] = useState<Partial<Record<TaskStatus, number>>>({});
+  const [availableTags, setAvailableTags] = useState<TaskTag[]>([]);
+  const [tagFilterEnabled, setTagFilterEnabled] = useState(false);
+  const [selectedTagId, setSelectedTagId] = useState('');
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
@@ -76,6 +81,7 @@ export default function App() {
   const workspaceRef = useRef<HTMLElement | null>(null);
   const dragRef = useRef<{ axis: 'v' | 'h'; pointerId: number } | null>(null);
   const preferredDateRef = useRef<string | null | undefined>(undefined);
+  const tasksRequestIdRef = useRef(0);
 
   const openDesktopConfig = useCallback(async () => {
     if (!window.dailyWorkDesktop) return;
@@ -143,18 +149,37 @@ export default function App() {
     }
   };
 
+  const loadTags = useCallback(async () => {
+    try {
+      const result = await api.tags();
+      setAvailableTags(result.items);
+      setSelectedTagId((current) => (
+        current && result.items.some((tag) => tag.id === current) ? current : ''
+      ));
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }, []);
+
+  const loadTasksFor = useCallback(async (status: TaskStatus) => {
+    const requestId = ++tasksRequestIdRef.current;
+    const result = await api.tasks(status, sort, filter, tagFilterEnabled ? selectedTagId : '');
+    if (requestId !== tasksRequestIdRef.current) return;
+    setTasks(result.items);
+    setTaskCounts(result.counts ?? {});
+  }, [filter, selectedTagId, sort, tagFilterEnabled]);
+
   const loadTasks = useCallback(async () => {
     setLoadingTasks(true);
     try {
-      const result = await api.tasks(activeStatus, sort, filter);
-      setTasks(result.items);
+      await loadTasksFor(activeStatus);
       setError(null);
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
       setLoadingTasks(false);
     }
-  }, [activeStatus, sort, filter]);
+  }, [activeStatus, loadTasksFor]);
 
   const loadOverview = useCallback(async () => {
     setRefreshing(true);
@@ -179,6 +204,10 @@ export default function App() {
   useEffect(() => {
     void loadTasks();
   }, [loadTasks]);
+
+  useEffect(() => {
+    void loadTags();
+  }, [loadTags]);
 
   useEffect(() => {
     void loadOverview();
@@ -277,7 +306,7 @@ export default function App() {
     const updated = await runAction(`tags:${id}`, async () => {
       const next = await api.saveTaskTags(id, tags);
       setDetail(next);
-      await Promise.all([loadOverview(), loadTasks()]);
+      await Promise.all([loadOverview(), loadTags(), loadTasks()]);
       return next;
     });
     return Boolean(updated);
@@ -324,7 +353,7 @@ export default function App() {
       setActiveStatus('todo');
       setFocusTaskId(result.task.id);
       setDetail(result.detail);
-      await Promise.all([loadOverview(), api.tasks('todo', sort, filter).then((res) => setTasks(res.items))]);
+      await Promise.all([loadOverview(), loadTasksFor('todo')]);
       return result;
     });
     if (result?.favoriteCancel?.attempted && !result.favoriteCancel.ok) {
@@ -346,7 +375,7 @@ export default function App() {
       setActiveStatus('todo');
       setFocusTaskId(created.task.id);
       setDetail(created.detail);
-      await Promise.all([loadOverview(), api.tasks('todo', sort, filter).then((res) => setTasks(res.items))]);
+      await Promise.all([loadOverview(), loadTasksFor('todo')]);
       return created;
     });
     return result?.task.id ?? null;
@@ -553,13 +582,6 @@ export default function App() {
     }
   };
 
-  const visibleTasks = useMemo(() => {
-    const needle = filter.trim().toLowerCase();
-    if (!needle) return tasks;
-    return tasks.filter((task) => [task.title, task.note, task.cardMessage?.text]
-      .some((value) => String(value ?? '').toLowerCase().includes(needle)));
-  }, [filter, tasks]);
-
   const enteredTodayIds = useMemo(() => new Set(
     (board?.items ?? [])
       .filter((task) => task.workDate === board?.today)
@@ -578,6 +600,15 @@ export default function App() {
       || detail.workLogs.some((log) => log.workDate === board.today)
     ),
   );
+
+  const changeTagFilterEnabled = (enabled: boolean) => {
+    setTagFilterEnabled(enabled);
+    if (!enabled) setSelectedTagId('');
+  };
+
+  const selectTagFilter = (tagId: string) => {
+    setSelectedTagId((current) => (current === tagId ? '' : tagId));
+  };
 
   useEffect(() => {
     if (!window.dailyWorkDesktop) return;
@@ -659,11 +690,14 @@ export default function App() {
         />
         <TaskPanel
           activeStatus={activeStatus}
-          counts={board?.counts ?? {}}
-          tasks={visibleTasks}
+          counts={taskCounts}
+          tasks={tasks}
           focusTaskId={focusTaskId}
           sort={sort}
           filter={filter}
+          availableTags={availableTags}
+          tagFilterEnabled={tagFilterEnabled}
+          selectedTagId={selectedTagId}
           queue={board?.queue ?? []}
           queueCount={board?.queueCount ?? 0}
           currentTaskId={detail?.id ?? null}
@@ -675,6 +709,8 @@ export default function App() {
           onStatusChange={(status) => void changeStatus(status)}
           onSortChange={setSort}
           onFilterChange={setFilter}
+          onTagFilterEnabledChange={changeTagFilterEnabled}
+          onTagSelect={selectTagFilter}
           onSelectTask={(id) => void selectTask(id)}
           onEnterToday={(id) => void enterToday(id)}
           onConvert={(payload) => convertQueueItem(payload)}

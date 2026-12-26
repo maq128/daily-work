@@ -3,7 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime } from './format';
 import { TaskTagBadges } from './TaskTags';
 import { TooltipButton } from './TooltipButton';
-import type { QueueItem, TaskStatus, TaskSummary } from './types';
+import type { QueueItem, TaskStatus, TaskSummary, TaskTag } from './types';
 import { useMessageHandoff } from './useMessageHandoff';
 
 interface Props {
@@ -13,6 +13,9 @@ interface Props {
   focusTaskId: string | null;
   sort: 'updated' | 'created';
   filter: string;
+  availableTags: TaskTag[];
+  tagFilterEnabled: boolean;
+  selectedTagId: string;
   queue: QueueItem[];
   queueCount: number;
   currentTaskId: string | null;
@@ -26,6 +29,8 @@ interface Props {
   onStatusChange: (status: TaskStatus) => void;
   onSortChange: (sort: 'updated' | 'created') => void;
   onFilterChange: (value: string) => void;
+  onTagFilterEnabledChange: (enabled: boolean) => void;
+  onTagSelect: (tagId: string) => void;
   onSelectTask: (id: string) => void;
   onEnterToday: (id: string) => void;
   onConvert: (payload: {
@@ -75,6 +80,9 @@ export function TaskPanel({
   focusTaskId,
   sort,
   filter,
+  availableTags,
+  tagFilterEnabled,
+  selectedTagId,
   queue,
   queueCount,
   currentTaskId,
@@ -88,6 +96,8 @@ export function TaskPanel({
   onStatusChange,
   onSortChange,
   onFilterChange,
+  onTagFilterEnabledChange,
+  onTagSelect,
   onSelectTask,
   onEnterToday,
   onConvert,
@@ -235,6 +245,53 @@ export function TaskPanel({
         </div>
       </div>
 
+      <div className="toolbar">
+        <input
+          className="search-input"
+          type="search"
+          value={filter}
+          placeholder="筛选所有页签"
+          aria-label="筛选所有页签"
+          onChange={(event) => onFilterChange(event.target.value)}
+        />
+        <select
+          className="sort-select"
+          value={sort}
+          aria-label="任务排序"
+          onChange={(event) => onSortChange(event.target.value as 'updated' | 'created')}
+        >
+          <option value="updated">最近更新</option>
+          <option value="created">创建时间</option>
+        </select>
+        <button
+          type="button"
+          className={`tag-filter-toggle ${tagFilterEnabled ? 'active' : ''}`}
+          aria-label="按标签筛选"
+          aria-pressed={tagFilterEnabled}
+          onClick={() => onTagFilterEnabledChange(!tagFilterEnabled)}
+        >
+          标签筛选
+        </button>
+      </div>
+
+      {tagFilterEnabled && (
+        <div className="tag-filter-list" role="group" aria-label="按标签筛选">
+          {availableTags.length === 0 ? (
+            <span className="tag-filter-empty">暂无可用标签</span>
+          ) : availableTags.map((tag) => (
+            <button
+              key={tag.id}
+              type="button"
+              className={`tag-filter-chip ${selectedTagId === tag.id ? 'selected' : ''}`}
+              aria-pressed={selectedTagId === tag.id}
+              onClick={() => onTagSelect(tag.id)}
+            >
+              {tag.name}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="status-tabs" role="tablist" aria-label="任务状态">
         {STATUS_ORDER.map((status) => (
           <button
@@ -253,32 +310,12 @@ export function TaskPanel({
         ))}
       </div>
 
-      <div className="toolbar">
-        <input
-          className="search-input"
-          type="search"
-          value={filter}
-          placeholder="筛选当前页签"
-          aria-label="筛选当前页签"
-          onChange={(event) => onFilterChange(event.target.value)}
-        />
-        <select
-          className="sort-select"
-          value={sort}
-          aria-label="任务排序"
-          onChange={(event) => onSortChange(event.target.value as 'updated' | 'created')}
-        >
-          <option value="updated">最近更新</option>
-          <option value="created">创建时间</option>
-        </select>
-      </div>
-
       <div className="task-list" aria-busy={loading}>
         {loading && <div className="empty-state">正在读取任务…</div>}
         {!loading && tasks.length === 0 && (
           <div className="empty-state">
             <strong>这里还没有任务</strong>
-            <span>当前页签没有匹配项。</span>
+            <span>当前筛选条件下没有匹配项。</span>
           </div>
         )}
         {!loading && tasks.map((task) => {
