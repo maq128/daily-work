@@ -4,18 +4,19 @@ import { ImageLightbox } from './ImageLightbox';
 import type { PreviewImage } from './ImageLightbox';
 import { TaskTagEditor } from './TaskTags';
 import type { TaskTagDraft } from './TaskTags';
+import { TooltipButton } from './TooltipButton';
 import type { MessageSnapshot, TaskDetail, TaskStatus } from './types';
 import { useMessageHandoff } from './useMessageHandoff';
 
 const statusDescription = (status: TaskStatus, hasWorkday: boolean) => {
   if (status === 'doing') {
     return hasWorkday
-      ? '点击会将任务排入今天的工作日，并进入处理中'
-      : '今天尚未开工，请先在工作日面板开工';
+      ? '点击会将任务排入今天的工作日，\n并进入处理中'
+      : '今天尚未开工，\n请先在工作日面板开工';
   }
-  if (status === 'done') return '标记为已处理，并结束当前投入时段';
-  if (status === 'hold') return '暂时搁置，并移除当前未结束时段';
-  return '尚未开始处理；从处理中切回会结束当前未结束时段';
+  if (status === 'done') return '标记为已处理，\n并结束当前投入时段';
+  if (status === 'hold') return '暂时搁置，\n并移除当前未结束时段';
+  return '尚未开始处理；\n从处理中切回会结束当前未结束时段';
 };
 
 interface Props {
@@ -73,26 +74,21 @@ function MessageCard({
   onHandoff: (message: MessageSnapshot) => void;
   handoffHint?: string | null;
 }) {
-  const tooltipId = useId();
   return (
     <article className="message-card">
       <div className="message-meta">
         <div className="message-meta-main">
           <strong>{message.senderName || '未知发送人'}</strong>
           <span>{message.groupTitle || '未知群聊'}</span>
-          <div className="handoff-tooltip-anchor">
-            <button
+          <TooltipButton
               type="button"
               className="mini-action primary message-handoff-button"
-              aria-describedby={tooltipId}
+              tip={handoffHint || '复制定位词并在新窗口打开原群，\n进群后粘贴到搜索框查找原消息。'}
+              placement="bottom"
               onClick={() => onHandoff(message)}
-            >
-              复制定位词并打开原群
-            </button>
-            <div id={tooltipId} className="hover-tooltip" role="tooltip">
-              {handoffHint ?? '复制定位词并在新窗口打开原群，进群后粘贴到搜索框查找原消息。'}
-            </div>
-          </div>
+          >
+            复制定位词并打开原群
+          </TooltipButton>
         </div>
         <div className="message-meta-right">
           {!message.sourceValid && <span className="invalid-badge">来源已失效 · 显示快照</span>}
@@ -238,7 +234,7 @@ export function TaskDetailPanel({
               return (
                 <div
                   key={status}
-                  className={`status-segment-wrap ${active ? 'active' : ''} ${disabled ? 'disabled' : ''}`}
+                  className={`status-segment-wrap tooltip-bottom ${active ? 'active' : ''} ${disabled ? 'disabled' : ''}`}
                 >
                   <button
                     type="button"
@@ -251,7 +247,7 @@ export function TaskDetailPanel({
                   >
                     {STATUS_LABEL[status]}
                   </button>
-                  <div id={tooltipId} className="status-tooltip" role="tooltip">
+                  <div id={tooltipId} className="button-tooltip" role="tooltip">
                     {statusDescription(status, hasWorkday)}
                   </div>
                 </div>
@@ -259,15 +255,16 @@ export function TaskDetailPanel({
             })}
           </div>
           {!enteredToday && (
-            <button
-              type="button"
+            <TooltipButton
               className="mini-action primary"
+              tip={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
+              placement="bottom"
+              anchorClassName="tooltip-align-right"
               disabled={!hasWorkday || actionBusy === `enter:${task.id}`}
-              title={hasWorkday ? '排入今天的工作日' : '请先在工作日面板点击「开工」'}
               onClick={() => onEnterToday(task.id)}
             >
               {actionBusy === `enter:${task.id}` ? '排入中…' : '排入今天'}
-            </button>
+            </TooltipButton>
           )}
         </div>
       </header>

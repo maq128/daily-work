@@ -648,7 +648,7 @@ button {
   border-radius: 10px;
   background: #fff;
   padding: 0;
-  overflow: hidden;
+  overflow: visible;
   transition: 130ms ease;
 }
 
@@ -684,6 +684,7 @@ button {
   gap: 5px;
   padding: 7px;
   border-left: 1px solid #edf0f3;
+  border-radius: 0 10px 10px 0;
   background: rgba(247, 249, 250, 0.6);
 }
 
@@ -1023,40 +1024,99 @@ button {
   flex-wrap: wrap;
 }
 
-.action-tooltip-anchor {
+.hover-tooltip-anchor {
   position: relative;
   display: inline-flex;
 }
 
-.hover-tooltip.action-tooltip {
-  top: auto;
-  bottom: calc(100% + 8px);
-  left: 0;
-  max-width: min(240px, calc(100vw - 32px));
-  transform: translateY(2px);
+.task-card-action-anchor {
+  width: 100%;
 }
 
-.hover-tooltip.action-tooltip::before {
-  top: auto;
+.day-remove-anchor {
+  flex: 0 0 auto;
+}
+
+.button-tooltip {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  bottom: calc(100% + 9px);
+  width: max-content;
+  max-width: min(260px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  background: #263340;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: pre-line;
+  text-align: left;
+  box-shadow: 0 8px 22px rgba(38, 51, 64, 0.24);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(3px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+  pointer-events: none;
+}
+
+.hover-tooltip-anchor > .button-tooltip,
+.status-segment-wrap > .button-tooltip {
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.button-tooltip::before {
+  content: "";
+  position: absolute;
   bottom: -4px;
   left: 16px;
+  width: 8px;
+  height: 8px;
+  background: #263340;
+  transform: rotate(45deg);
 }
 
-.action-tooltip-anchor:hover .hover-tooltip,
-.action-tooltip-anchor:focus-within .hover-tooltip {
+.tooltip-bottom > .button-tooltip {
+  top: calc(100% + 9px);
+  bottom: auto;
+  transform: translateY(-3px);
+}
+
+.tooltip-bottom > .button-tooltip::before {
+  top: -4px;
+  bottom: auto;
+}
+
+.tooltip-align-right > .button-tooltip {
+  right: 0;
+  left: auto;
+}
+
+.tooltip-align-right > .button-tooltip::before {
+  right: 16px;
+  left: auto;
+}
+
+.hover-tooltip-anchor:hover > .button-tooltip,
+.hover-tooltip-anchor:focus-within > .button-tooltip,
+.status-segment-wrap:hover > .button-tooltip,
+.status-segment-wrap:focus-within > .button-tooltip {
   opacity: 1;
   visibility: visible;
   transform: translateY(0);
 }
 
-.queue-actions .action-tooltip-anchor:nth-child(n + 3) .action-tooltip,
-.convert-actions .action-tooltip-anchor:nth-child(n + 2) .action-tooltip {
+.queue-actions .hover-tooltip-anchor:nth-child(n + 3) > .button-tooltip {
   right: 0;
   left: auto;
 }
 
-.queue-actions .action-tooltip-anchor:nth-child(n + 3) .action-tooltip::before,
-.convert-actions .action-tooltip-anchor:nth-child(n + 2) .action-tooltip::before {
+.queue-actions .hover-tooltip-anchor:nth-child(n + 3) > .button-tooltip::before {
   right: 16px;
   left: auto;
 }
@@ -1788,55 +1848,14 @@ body.tag-dragging * {
   outline-offset: 1px;
 }
 
-.status-tooltip {
-  position: absolute;
-  z-index: 8;
-  top: calc(100% + 8px);
-  left: 0;
-  width: max-content;
-  max-width: min(220px, calc(100vw - 24px));
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: #263340;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.45;
-  text-align: center;
-  box-shadow: 0 6px 18px rgba(38, 51, 64, 0.2);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-2px);
-  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
-  pointer-events: none;
-}
-
-.status-tooltip::before {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: 18px;
-  width: 8px;
-  height: 8px;
-  background: #263340;
-  transform: rotate(45deg);
-}
-
-.status-segment-wrap:nth-child(n + 2) .status-tooltip {
+.status-segment-wrap:nth-child(n + 2) > .button-tooltip {
   right: 0;
   left: auto;
 }
 
-.status-segment-wrap:nth-child(n + 2) .status-tooltip::before {
+.status-segment-wrap:nth-child(n + 2) > .button-tooltip::before {
   right: 18px;
   left: auto;
-}
-
-.status-segment-wrap:hover .status-tooltip,
-.status-segment-wrap:focus-within .status-tooltip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
 }
 
 .detail-content {
@@ -2096,53 +2115,6 @@ body.tag-dragging * {
   border-color: #2f86df;
   background: #cce5ff;
   color: #155ca9;
-}
-
-.handoff-tooltip-anchor {
-  position: relative;
-  display: inline-flex;
-}
-
-.hover-tooltip {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 7px);
-  left: 0;
-  width: max-content;
-  max-width: min(280px, calc(100vw - 48px));
-  padding: 6px 8px;
-  border-radius: 6px;
-  background: #263340;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 1.45;
-  white-space: normal;
-  text-align: left;
-  box-shadow: 0 6px 18px rgba(38, 51, 64, 0.18);
-  opacity: 0;
-  visibility: hidden;
-  transform: translateY(-2px);
-  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
-  pointer-events: none;
-}
-
-.hover-tooltip::before {
-  content: "";
-  position: absolute;
-  top: -4px;
-  left: 16px;
-  width: 8px;
-  height: 8px;
-  background: #263340;
-  transform: rotate(45deg);
-}
-
-.handoff-tooltip-anchor:hover .hover-tooltip,
-.handoff-tooltip-anchor:focus-within .hover-tooltip {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
 }
 
 .manual-copy-box {

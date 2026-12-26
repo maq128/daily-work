@@ -233,9 +233,22 @@ try {
   assert.equal(queueHeadingStyle.headingSize, '14px');
   const queueActions = page.locator('.queue-item .queue-actions').first();
   await queueActions.getByRole('button', { name: '转为任务' }).hover();
-  const queueTooltip = queueActions.locator('.action-tooltip').first();
+  const queueTooltip = queueActions.locator('.button-tooltip').first();
   await queueTooltip.waitFor({ state: 'visible' });
   assert.match(await queueTooltip.textContent(), /钉钉收藏/);
+  assert.match(await queueTooltip.textContent(), /\n/);
+  assert.equal(await page.locator('.status-tooltip, .hover-tooltip, .action-tooltip').count(), 0);
+  assert.equal(await page.locator('button[title]').count(), 0);
+  const returnGroupButton = queueActions.getByRole('button', { name: '回原群' });
+  const returnGroupTooltip = returnGroupButton.locator('xpath=..').locator('.button-tooltip');
+  await returnGroupButton.hover();
+  await returnGroupTooltip.waitFor({ state: 'visible' });
+  assert.match(await returnGroupTooltip.textContent(), /；\n不修改钉钉收藏状态/);
+  const returnGroupTipBox = await returnGroupTooltip.boundingBox();
+  const taskPanelBox = await page.locator('.task-panel').boundingBox();
+  assert.ok(returnGroupTipBox && taskPanelBox);
+  assert.ok(returnGroupTipBox.width < 220);
+  assert.ok(returnGroupTipBox.x >= taskPanelBox.x);
   await page.mouse.move(1, 1);
   await queueTooltip.waitFor({ state: 'hidden' });
   await page.getByRole('button', { name: '转为任务' }).click();
@@ -245,6 +258,20 @@ try {
     ['创建待处理任务', '排入今天', '取消'],
   );
   assert.equal(await convertForm.getByRole('checkbox', { name: '同时排入今天' }).count(), 0);
+  const removeFavorite = convertForm.getByRole('checkbox', { name: '移除钉钉收藏' });
+  assert.equal(await removeFavorite.isChecked(), true);
+  const convertActions = convertForm.locator('.convert-actions');
+  for (const name of ['排入今天', '取消']) {
+    const actionButton = convertActions.getByRole('button', { name });
+    const actionTooltip = actionButton.locator('xpath=..').locator('.button-tooltip');
+    await actionButton.hover();
+    await actionTooltip.waitFor({ state: 'visible' });
+    const actionBox = await actionButton.boundingBox();
+    const tooltipBox = await actionTooltip.boundingBox();
+    assert.ok(actionBox && tooltipBox);
+    assert.ok(Math.abs(tooltipBox.x - actionBox.x) <= 1);
+  }
+  await page.mouse.move(1, 1);
   await page.getByLabel('任务标题').fill('E2E 任务');
   await convertForm.getByRole('button', { name: '创建待处理任务' }).click();
   const detail = page.getByLabel('任务详情');
@@ -407,7 +434,7 @@ try {
   const statusGroup = detail.getByRole('radiogroup', { name: '任务状态' });
   assert.deepEqual(await statusGroup.getByRole('radio').allTextContents(), ['待处理', '处理中', '已处理', '搁置']);
   const doingStatus = statusGroup.getByRole('radio', { name: '处理中' });
-  const doingTooltip = doingStatus.locator('xpath=..').locator('.status-tooltip');
+  const doingTooltip = doingStatus.locator('xpath=..').locator('.button-tooltip');
   await doingStatus.hover();
   await doingTooltip.waitFor({ state: 'visible' });
   assert.match(await doingTooltip.textContent(), /排入今天的工作日/);
@@ -426,6 +453,17 @@ try {
   assert.equal(await detail.getByText(/收藏转入|收藏已清理|已排入今天/).count(), 0);
 
   const taskCard = page.locator('.task-panel .task-card').first();
+  const taskCardEnter = taskCard.getByRole('button', { name: '排入今天' });
+  await taskCardEnter.hover();
+  const taskCardTooltip = taskCard.locator('.button-tooltip');
+  await taskCardTooltip.waitFor({ state: 'visible' });
+  assert.equal(await taskCard.evaluate((element) => getComputedStyle(element).overflow), 'visible');
+  const taskCardTooltipBox = await taskCardTooltip.boundingBox();
+  assert.ok(taskCardTooltipBox);
+  assert.ok(taskCardTooltipBox.x >= taskPanelBox.x);
+  assert.ok(taskCardTooltipBox.x + taskCardTooltipBox.width <= taskPanelBox.x + taskPanelBox.width);
+  await page.mouse.move(1, 1);
+  await taskCardTooltip.waitFor({ state: 'hidden' });
   await taskCard.hover();
   const hoverStyle = await taskCard.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -504,6 +542,13 @@ try {
   assert.ok(handoffIdleRgb[2] > handoffIdleRgb[0] && handoffIdleRgb[2] > handoffIdleRgb[1]);
   await snapshotHandoff.hover();
   await snapshotTooltip.waitFor({ state: 'visible' });
+  const snapshotTooltipStyle = await snapshotTooltip.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, fontSize: style.fontSize };
+  });
+  assert.equal(snapshotTooltipStyle.color, 'rgb(255, 255, 255)');
+  assert.equal(snapshotTooltipStyle.fontSize, '11px');
+  assert.match(await snapshotTooltip.textContent(), /\n/);
   const handoffHoverStyle = await snapshotHandoff.evaluate((element) => {
     const style = getComputedStyle(element);
     return { color: style.color, backgroundColor: style.backgroundColor };

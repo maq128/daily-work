@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { formatDateLabel, formatDateTime, STATUS_LABEL } from './format';
 import { TaskTagBadges } from './TaskTags';
+import { TooltipButton } from './TooltipButton';
 import type { BoardResponse, TaskSummary, WorkdayGroup } from './types';
 
 interface Props {
@@ -46,15 +47,16 @@ function TaskRow({
         <span className={`status-chip status-${task.status}`}>{STATUS_LABEL[task.status]}</span>
       </button>
       {workLogId && onRemoveWorkLog && (
-        <button
-          type="button"
+        <TooltipButton
           className="day-remove"
+          tip="解除当天引用"
+          placement="bottom"
+          anchorClassName="tooltip-align-right day-remove-anchor"
           disabled={actionBusy === `remove:${workLogId}`}
-          title="解除当天引用"
           onClick={() => onRemoveWorkLog(workLogId, task.id)}
         >
           {actionBusy === `remove:${workLogId}` ? '…' : '移出'}
-        </button>
+        </TooltipButton>
       )}
     </div>
   );

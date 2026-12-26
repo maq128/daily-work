@@ -378,7 +378,7 @@ describe('M2 三面板交互', () => {
     expect(within(statusGroup).getByRole('radio', { name: '待处理' })).toBeDisabled();
     expect(doingStatus).toBeDisabled();
     const doingTooltip = document.getElementById(doingStatus.getAttribute('aria-describedby') ?? '');
-    expect(doingTooltip).toHaveTextContent('今天尚未开工，请先在工作日面板开工');
+    expect(doingTooltip?.textContent).toContain('今天尚未开工，\n请先在工作日面板开工');
     expect(screen.queryByText('收藏转入')).not.toBeInTheDocument();
     expect(screen.queryByText('收藏已清理')).not.toBeInTheDocument();
     expect(screen.queryByText('已排入今天')).not.toBeInTheDocument();
@@ -614,7 +614,7 @@ describe('M2 三面板交互', () => {
     const doingStatus = within(statusGroup).getByRole('radio', { name: '处理中' });
     expect(doingStatus).toBeEnabled();
     const tooltip = document.getElementById(doingStatus.getAttribute('aria-describedby') ?? '');
-    expect(tooltip).toHaveTextContent('点击会将任务排入今天的工作日，并进入处理中');
+    expect(tooltip?.textContent).toContain('点击会将任务排入今天的工作日，\n并进入处理中');
     await user.click(doingStatus);
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'PATCH'
@@ -640,7 +640,10 @@ describe('M2 三面板交互', () => {
     expect(convertTitle.selectionEnd).toBe(convertTitle.value.length);
     await user.clear(convertTitle);
     await user.type(convertTitle, '新任务');
-    await user.click(within(taskPanel).getByLabelText('保留钉钉收藏'));
+    const removeFavorite = within(taskPanel).getByLabelText('移除钉钉收藏');
+    expect(removeFavorite).toBeChecked();
+    await user.click(removeFavorite);
+    expect(removeFavorite).not.toBeChecked();
     await user.click(convertTitle);
     await user.type(convertTitle, '{enter}');
 
@@ -667,7 +670,7 @@ describe('M2 三面板交互', () => {
     await user.click(enterToday);
     await waitFor(() => expect(state.calls.some((call) => call.url === '/api/tasks' && call.method === 'POST')).toBe(true));
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
-    expect(create?.body).toMatchObject({ openMessageId: 'msg-q==', enterToday: true });
+    expect(create?.body).toMatchObject({ openMessageId: 'msg-q==', enterToday: true, keepFavorite: false });
   });
 
   it('忽略收藏并持久化分隔条默认比例', async () => {
@@ -792,7 +795,7 @@ describe('M2 三面板交互', () => {
       expect(metaRow!.compareDocumentPosition(contentRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(within(queueCard!).getAllByRole('button').map((button) => button.textContent))
         .toEqual(['转为任务', '关联到当前任务', '回原群', '忽略']);
-      const actionTips = Array.from(queueCard!.querySelectorAll('.action-tooltip')).map((tip) => tip.textContent);
+      const actionTips = Array.from(queueCard!.querySelectorAll('.button-tooltip')).map((tip) => tip.textContent);
       expect(actionTips).toHaveLength(4);
       expect(actionTips[0]).toContain('钉钉收藏');
       expect(actionTips[1]).toContain('取消钉钉原生收藏');

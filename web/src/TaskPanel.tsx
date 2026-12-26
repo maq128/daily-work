@@ -1,24 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import type { ButtonHTMLAttributes, FormEvent, ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime } from './format';
 import { TaskTagBadges } from './TaskTags';
+import { TooltipButton } from './TooltipButton';
 import type { QueueItem, TaskStatus, TaskSummary } from './types';
 import { useMessageHandoff } from './useMessageHandoff';
-
-function ActionTipButton({
-  tip,
-  children,
-  type = 'button',
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { tip: string }) {
-  const tooltipId = useId();
-  return (
-    <span className="action-tooltip-anchor">
-      <button type={type} {...props} aria-describedby={tooltipId}>{children}</button>
-      <span id={tooltipId} className="hover-tooltip action-tooltip" role="tooltip">{tip}</span>
-    </span>
-  );
-}
 
 interface Props {
   activeStatus: TaskStatus;
@@ -112,7 +98,7 @@ export function TaskPanel({
 }: Props) {
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const [convertTitle, setConvertTitle] = useState('');
-  const [convertKeepFavorite, setConvertKeepFavorite] = useState(false);
+  const [convertRemoveFavorite, setConvertRemoveFavorite] = useState(true);
   const convertTitleRef = useRef<HTMLInputElement>(null);
   const [manualTitle, setManualTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
@@ -140,7 +126,7 @@ export function TaskPanel({
   const openConvert = (item: QueueItem) => {
     setConvertingId(item.openMessageId);
     setConvertTitle(item.suggestion || '');
-    setConvertKeepFavorite(false);
+    setConvertRemoveFavorite(true);
   };
 
   const submitConvert = async (item: QueueItem, enterToday: boolean) => {
@@ -149,7 +135,7 @@ export function TaskPanel({
       openMessageId: item.openMessageId,
       title: convertTitle.trim() || undefined,
       enterToday: hasWorkday && enterToday,
-      keepFavorite: convertKeepFavorite,
+      keepFavorite: !convertRemoveFavorite,
     });
     if (id) setConvertingId(null);
   };
@@ -227,16 +213,17 @@ export function TaskPanel({
             >
               {actionBusy === 'create-manual' ? '创建中…' : '创建待处理任务'}
             </button>
-            <button
+            <TooltipButton
               type="submit"
               name="manual-intent"
               value="today"
               className="mini-action"
+              tip={hasWorkday ? '创建后立即排入今天' : '今天尚未开工'}
+              placement="bottom"
               disabled={!hasWorkday || actionBusy === 'create-manual'}
-              title={hasWorkday ? '创建后立即排入今天' : '今天尚未开工'}
             >
               排入今天
-            </button>
+            </TooltipButton>
             <button type="button" className="mini-action" onClick={() => onManualOpenChange(false)}>取消</button>
           </div>
         </form>
@@ -346,15 +333,16 @@ export function TaskPanel({
               )}
             </button>
             <div className="task-card-actions">
-              <button
-                type="button"
+              <TooltipButton
                 className="mini-action primary"
+                tip={enterTitle}
+                placement="bottom"
+                anchorClassName="task-card-action-anchor tooltip-align-right"
                 disabled={enterDisabled}
-                title={enterTitle}
                 onClick={() => onEnterToday(task.id)}
               >
                 {enterLabel}
-              </button>
+              </TooltipButton>
               <button
                 type="button"
                 className="mini-action danger"
@@ -407,54 +395,54 @@ export function TaskPanel({
                     <label className="check-row">
                       <input
                         type="checkbox"
-                        checked={convertKeepFavorite}
-                        onChange={(event) => setConvertKeepFavorite(event.target.checked)}
+                        checked={convertRemoveFavorite}
+                        onChange={(event) => setConvertRemoveFavorite(event.target.checked)}
                       />
-                      <span>保留钉钉收藏</span>
+                      <span>移除钉钉收藏</span>
                     </label>
                     <div className="convert-actions">
-                      <ActionTipButton
+                      <TooltipButton
                         type="submit"
                         name="convert-intent"
                         value="todo"
-                        tip="创建待处理任务；默认取消钉钉原生收藏，是否保留以上方选项为准"
+                        tip={'创建待处理任务；\n默认移除钉钉原生收藏，\n取消勾选可保留'}
                         className="mini-action primary"
                         disabled={actionBusy === `convert:${item.openMessageId}`}
                       >
                         {actionBusy === `convert:${item.openMessageId}` ? '创建中…' : '创建待处理任务'}
-                      </ActionTipButton>
-                      <ActionTipButton
+                      </TooltipButton>
+                      <TooltipButton
                         type="submit"
                         name="convert-intent"
                         value="today"
-                        tip="创建任务并立即排入今天的工作日；默认取消钉钉原生收藏，未开工时不可用"
+                        tip={'创建任务并立即排入今天的工作日；\n默认移除钉钉原生收藏，\n未开工时不可用'}
                         className="mini-action"
                         disabled={!hasWorkday || actionBusy === `convert:${item.openMessageId}`}
                       >
                         排入今天
-                      </ActionTipButton>
-                      <ActionTipButton
-                        tip="关闭转任务表单；不创建任务，也不修改钉钉收藏"
+                      </TooltipButton>
+                      <TooltipButton
+                        tip={'关闭转任务表单；\n不创建任务，也不修改钉钉收藏'}
                         className="mini-action"
                         onClick={() => setConvertingId(null)}
                       >
                         取消
-                      </ActionTipButton>
+                      </TooltipButton>
                     </div>
                   </form>
                 ) : (
                   <div className="queue-actions">
-                    <ActionTipButton
-                      tip="创建新任务；默认取消该钉钉收藏，可在表单中改选保留"
+                    <TooltipButton
+                      tip={'创建新任务；\n默认移除该钉钉收藏，\n取消勾选可保留'}
                       className="mini-action primary"
                       onClick={() => openConvert(item)}
                     >
                       转为任务
-                    </ActionTipButton>
-                    <ActionTipButton
+                    </TooltipButton>
+                    <TooltipButton
                       tip={!currentTaskId
-                        ? '将收藏关联到当前任务并取消钉钉原生收藏；请先在 C 区选择任务'
-                        : '将收藏关联到当前任务，并取消钉钉原生收藏'}
+                        ? '将收藏关联到当前任务并取消钉钉原生收藏；\n请先在 C 区选择任务'
+                        : '将收藏关联到当前任务，\n并取消钉钉原生收藏'}
                       className="mini-action"
                       disabled={!currentTaskId || actionBusy === `attach:${currentTaskId}:${item.openMessageId}`}
                       onClick={() => onAttachToCurrentTask(item.openMessageId)}
@@ -462,22 +450,22 @@ export function TaskPanel({
                       {currentTaskId && actionBusy === `attach:${currentTaskId}:${item.openMessageId}`
                         ? '关联中…'
                         : '关联到当前任务'}
-                    </ActionTipButton>
-                    <ActionTipButton
-                      tip="复制定位词并打开原群入口；不修改钉钉收藏状态"
+                    </TooltipButton>
+                    <TooltipButton
+                      tip={'复制定位词并打开原群入口；\n不修改钉钉收藏状态'}
                       className="mini-action"
                       onClick={() => void handoffMessage({ openMessageId: item.openMessageId, keyword: item.keyword })}
                     >
                       回原群
-                    </ActionTipButton>
-                    <ActionTipButton
-                      tip="仅在本机隐藏这条待归类钉钉收藏；不会取消或修改钉钉收藏"
+                    </TooltipButton>
+                    <TooltipButton
+                      tip={'仅在本机隐藏这条待归类钉钉收藏；\n不会取消或修改钉钉收藏'}
                       className="mini-action"
                       disabled={actionBusy === `ignore:${item.openMessageId}`}
                       onClick={() => onIgnore(item.openMessageId)}
                     >
                       {actionBusy === `ignore:${item.openMessageId}` ? '忽略中…' : '忽略'}
-                    </ActionTipButton>
+                    </TooltipButton>
                   </div>
                 )}
               </CompactMessageCard>
