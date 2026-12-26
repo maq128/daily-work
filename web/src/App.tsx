@@ -6,8 +6,10 @@ import { TaskPanel } from './TaskPanel';
 import { WorkdayPanel } from './WorkdayPanel';
 import { formatDateLabel, STATUS_ORDER } from './format';
 import type { TaskTagDraft } from './TaskTags';
+import { TooltipButton } from './TooltipButton';
 import type {
   BoardResponse,
+  SyncImportPlan,
   TaskDetail,
   TaskStatus,
   TaskSummary,
@@ -52,11 +54,19 @@ export default function App() {
   const [manualOpen, setManualOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [syncTransferBusy, setSyncTransferBusy] = useState<'export' | 'inspect' | 'apply' | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [pendingImport, setPendingImport] = useState<{
+    buffer: ArrayBuffer;
+    plan: SyncImportPlan;
+    fileName: string;
+  } | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [splitter, setSplitter] = useState<SplitterRatio>(DEFAULT_SPLITTER);
   const splitterRef = useRef<SplitterRatio>(DEFAULT_SPLITTER);
   const workspaceRef = useRef<HTMLElement | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{ axis: 'v' | 'h'; pointerId: number } | null>(null);
   const preferredDateRef = useRef<string | null | undefined>(undefined);
 
@@ -308,6 +318,72 @@ export default function App() {
     }
   };
 
+  const applyDwImport = async (buffer: ArrayBuffer, overwrite: boolean, detail: string) => {
+    setSyncTransferBusy('apply');
+    try {
+      const result = await api.applyDw(buffer, overwrite);
+      setPendingImport(null);
+      setFocusTaskId(null);
+      setDetail(null);
+      await Promise.all([loadOverview(), loadTasks()]);
+      setError(null);
+      setSyncNotice(result.backup ? `${detail}，并已自动备份本机原数据。` : `${detail}。`);
+    } catch (reason) {
+      setError(`导入失败：${errorMessage(reason)}`);
+    } finally {
+      setSyncTransferBusy(null);
+    }
+  };
+
+  const exportDw = async () => {
+    setSyncTransferBusy('export');
+    setError(null);
+    setSyncNotice(null);
+    try {
+      const { blob, filename } = await api.exportDw();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      setSyncNotice(`已导出 ${filename}。`);
+    } catch (reason) {
+      setError(`导出失败：${errorMessage(reason)}`);
+    } finally {
+      setSyncTransferBusy(null);
+    }
+  };
+
+  const inspectDwImport = async (file: File) => {
+    setSyncTransferBusy('inspect');
+    setError(null);
+    setSyncNotice(null);
+    try {
+      const buffer = await file.arrayBuffer();
+      const plan = await api.inspectDw(buffer);
+      if (plan.mode === 'already-current') {
+        setSyncNotice('本机已经是这个 .dw 文件的版本，无需导入。');
+        return;
+      }
+      if (plan.mode === 'overwrite-required') {
+        setPendingImport({ buffer, plan, fileName: file.name });
+        return;
+      }
+      await applyDwImport(
+        buffer,
+        false,
+        plan.mode === 'seed' ? '已导入 .dw 文件作为初始数据' : '已完成交替同步导入',
+      );
+    } catch (reason) {
+      setError(`导入失败：${errorMessage(reason)}`);
+    } finally {
+      setSyncTransferBusy((current) => current === 'inspect' ? null : current);
+    }
+  };
+
   const updateRatio = (axis: 'v' | 'h', clientX: number, clientY: number) => {
     const element = workspaceRef.current;
     if (!element) return;
@@ -413,6 +489,38 @@ export default function App() {
           <button type="button" className="sync-button" onClick={() => void syncQueue()} disabled={syncing || refreshing}>
             {syncing ? '同步中…' : '同步钉钉收藏'}
           </button>
+          <TooltipButton
+            className="data-button"
+            tip={'导出当前同步数据为 .dw 文件'}
+            placement="bottom"
+            anchorClassName="tooltip-align-right"
+            disabled={Boolean(syncTransferBusy)}
+            onClick={() => void exportDw()}
+          >
+            {syncTransferBusy === 'export' ? '导出中…' : '导出数据'}
+          </TooltipButton>
+          <TooltipButton
+            className="data-button"
+            tip={'导入 .dw 文件；\n并行修改时需确认覆盖'}
+            placement="bottom"
+            anchorClassName="tooltip-align-right"
+            disabled={Boolean(syncTransferBusy)}
+            onClick={() => importInputRef.current?.click()}
+          >
+            {syncTransferBusy === 'inspect' ? '校验中…' : syncTransferBusy === 'apply' ? '导入中…' : '导入数据'}
+          </TooltipButton>
+          <input
+            ref={importInputRef}
+            className="sync-file-input"
+            type="file"
+            accept=".dw,application/zip"
+            aria-label="选择 .dw 文件"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void inspectDwImport(file);
+            }}
+          />
         </div>
       </header>
 
@@ -420,6 +528,12 @@ export default function App() {
         <div className="error-banner" role="alert">
           <span>{error}</span>
           <button type="button" onClick={() => setError(null)}>关闭</button>
+        </div>
+      )}
+      {syncNotice && (
+        <div className="notice-banner" role="status">
+          <span>{syncNotice}</span>
+          <button type="button" onClick={() => setSyncNotice(null)}>关闭</button>
         </div>
       )}
 
@@ -505,6 +619,53 @@ export default function App() {
           />
         </div>
       </main>
+      {pendingImport && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && syncTransferBusy !== 'apply') setPendingImport(null);
+          }}
+        >
+          <section
+            className="danger-dialog sync-import-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sync-overwrite-title"
+            aria-describedby="sync-overwrite-description"
+          >
+            <p className="eyebrow">覆盖确认</p>
+            <h2 id="sync-overwrite-title">覆盖本机同步数据？</h2>
+            <p id="sync-overwrite-description">
+              文件 <strong>{pendingImport.fileName}</strong> 与本机存在并行修改。继续会用包内数据替换本机的任务、标签、工作日、时段、状态历史和任务消息快照。
+            </p>
+            <p>
+              本机的界面偏好、待归类队列、忽略名单、运行日志和钉钉身份会保留。本机尚未导出的修改将被丢弃，覆盖前会自动备份数据库与媒体。
+            </p>
+            <div className="danger-dialog-actions">
+              <button
+                type="button"
+                className="mini-action danger-solid"
+                disabled={syncTransferBusy === 'apply'}
+                onClick={() => void applyDwImport(
+                  pendingImport.buffer,
+                  true,
+                  '已覆盖导入 .dw 文件',
+                )}
+              >
+                {syncTransferBusy === 'apply' ? '覆盖中…' : '确认覆盖'}
+              </button>
+              <button
+                type="button"
+                className="mini-action"
+                disabled={syncTransferBusy === 'apply'}
+                onClick={() => setPendingImport(null)}
+              >
+                取消
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }

@@ -9,6 +9,7 @@
 - SQLite 数据存储、媒体内容寻址快照、完整备份与恢复。
 - 任务状态机、工作日引用、投入时段、正文清洗定位词、多消息关联、全局排序的任务标签。
 - 定位词复制、原群回跳、剪贴板失败降级与交接窗口自动关闭。
+- `.dw` 压缩包导出/导入，支持两台电脑交替同步与并行修改覆盖确认。
 
 完整需求与设计说明见 [docs/需求设计文档.md](docs/需求设计文档.md)。
 
@@ -210,6 +211,18 @@ npm run restore -- --from backups/worklog-YYYYMMDDTHH --to D:\path\to\data --for
 
 备份和恢复都会校验数据库完整性及媒体哈希。备份目录含完整聊天内容和图片，应按私密数据保管。
 
+## 跨电脑同步（.dw）
+
+- 点击顶部“导出数据”下载 `daily-work-YYYYMMDD-HHmm.dw`，点击“导入数据”选择 `.dw` 文件。
+- `.dw` 是 ZIP 容器，包含 `manifest.json`、`data.json` 和按 SHA-256 寻址的媒体文件，不包含可执行脚本。
+- 同步数据：任务、标签及关联、工作日、工作日引用、投入时段、状态历史、任务关联消息快照及其引用的媒体。
+- 不同步：界面偏好、待归类队列、忽略名单、采集映射、运行日志、`dwq_meta`、`.env`、钉钉身份配置或登录凭据。
+- 导出和导入都要求配置 `DWQ_PROFILE`。包内只保存其单向身份指纹；导入身份不一致会拒绝。该指纹不是加密或身份认证。
+- 两台电脑按“导出 A → 导入 B → 修改并导出 B → 导入 A”的顺序交替推进时直接应用导入包。
+- 若本机有未导出的修改、导入包基于旧版本或数据集不同，必须弹出覆盖确认；确认前自动把数据库与媒体备份到 `backups/pre-import-*`。
+- 覆盖导入仅替换受管同步数据，保留本机界面偏好、队列、忽略名单、日志和钉钉身份。并行分支不会合并，未导出的本机修改会被覆盖。
+- `.dw` 不加密，包含私有聊天原文和图片，必须通过可信文件渠道传输并按私密文件保管。
+
 ## HTTP 接口
 
 | 方法 | 路径 | 用途 |
@@ -229,6 +242,9 @@ npm run restore -- --from backups/worklog-YYYYMMDDTHH --to D:\path\to\data --for
 | GET | `/api/queue` | 待归类队列分页 |
 | POST | `/api/queue/ignore` | 忽略收藏 |
 | POST | `/api/queue/refresh` | 同步钉钉收藏 |
+| GET | `/api/sync/export` | 导出 `.dw` 同步包 |
+| POST | `/api/sync/import/inspect` | 校验 `.dw` 并返回导入模式 |
+| POST | `/api/sync/import/apply` | 应用导入；并行覆盖需显式确认 |
 | POST | `/api/tasks/:taskId/messages` | 追加关联消息，可同时取消钉钉收藏 |
 | GET | `/api/media/:key` | 读取媒体 |
 | GET / PUT | `/api/prefs` | 读写界面偏好 |
@@ -244,6 +260,7 @@ npm run restore -- --from backups/worklog-YYYYMMDDTHH --to D:\path\to\data --for
 - 写请求校验 `Origin`、`Sec-Fetch-Site` 与 `X-DWQ-Request`。
 - `/go` 每次实时换取短时效链接，响应设置 `no-store` 与 `no-referrer`。
 - `/go` 审计只记录内部消息 ID、调用者和结果类别，不记录 token 或 URL。
+- `.dw` 同步包当前不加密；身份指纹只防止跨钉钉身份误导入，不替代加密或签名。
 - 错误响应不回传 SQL 细节、子进程 stderr 或堆栈。
 - 当前没有真正的登录会话与 HTTPS，因此不开放非回环监听。
 

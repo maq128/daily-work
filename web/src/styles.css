@@ -152,6 +152,40 @@ button {
   cursor: default;
 }
 
+.data-button {
+  border: 1px solid #c5d1db;
+  border-radius: 9px;
+  padding: 7px 11px;
+  background: #fff;
+  color: #465a6c;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: 140ms ease;
+}
+
+.data-button:hover:not(:disabled) {
+  border-color: #91a9bc;
+  background: #f1f7fb;
+  color: #284b68;
+}
+
+.data-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.sync-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .new-task-button {
   display: inline-flex;
   align-items: center;
@@ -248,6 +282,34 @@ button {
   font-weight: 600;
 }
 
+.notice-banner {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  max-width: 720px;
+  padding: 10px 14px 10px 18px;
+  border: 1px solid #b8d8f8;
+  border-radius: 10px;
+  background: #eef7ff;
+  color: #1f5fa1;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+}
+
+.notice-banner button {
+  border: 0;
+  background: transparent;
+  color: #2d6bae;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
@@ -285,6 +347,14 @@ button {
 .danger-dialog > p strong {
   color: #8f2d2d;
   font-weight: 700;
+}
+
+.sync-import-dialog {
+  width: min(520px, 100%);
+}
+
+.sync-import-dialog > p:not(.eyebrow) + p:not(.eyebrow) {
+  margin-top: 10px;
 }
 
 .danger-confirm-field {

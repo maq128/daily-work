@@ -1,5 +1,7 @@
 import type {
   BoardResponse,
+  SyncImportPlan,
+  SyncImportResult,
   TaskDetail,
   TasksResponse,
   TaskStatus,
@@ -36,6 +38,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(response.status, code, hint || code);
   }
   return payload as T;
+}
+
+async function parseError(response: Response): Promise<never> {
+  const contentType = response.headers.get('content-type') ?? '';
+  const payload = contentType.includes('application/json')
+    ? await response.json().catch(() => null)
+    : await response.text().catch(() => '');
+  const code = payload && typeof payload === 'object' && 'error' in payload ? String(payload.error) : `HTTP_${response.status}`;
+  const hint = payload && typeof payload === 'object' && 'hint' in payload ? String(payload.hint) : '';
+  throw new ApiError(response.status, code, hint || code);
 }
 
 export const api = {
@@ -112,6 +124,26 @@ export const api = {
   refreshQueue: () => request<{ ingest: { read: number; incomplete: boolean }; queueCount: number }>(
     '/api/queue/refresh',
     { method: 'POST', body: '{}' },
+  ),
+  exportDw: async () => {
+    const response = await fetch('/api/sync/export');
+    if (!response.ok) await parseError(response);
+    const disposition = response.headers.get('content-disposition') || '';
+    const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'daily-work.dw';
+    return { blob: await response.blob(), filename };
+  },
+  inspectDw: (buffer: ArrayBuffer) => request<SyncImportPlan>('/api/sync/import/inspect', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: buffer,
+  }),
+  applyDw: (buffer: ArrayBuffer, overwrite = false) => request<SyncImportResult>(
+    `/api/sync/import/apply${overwrite ? '?overwrite=1' : ''}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: buffer,
+    },
   ),
   mutate: <T>(path: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', body?: unknown) => request<T>(path, {
     method,

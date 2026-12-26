@@ -11,6 +11,7 @@ const sm = require('./state-machine');
 const inbox = require('./inbox');
 const collector = require('./collector');
 const tags = require('./tags');
+const sync = require('./sync');
 const { resolveMedia } = require('./media');
 
 const ERROR_HINTS = {
@@ -100,6 +101,36 @@ app.get('/api/tasks', wrap((req, res) => {
 }));
 
 app.get('/api/tasks/:id', wrap((req, res) => res.json(sm.detail(req.params.id))));
+
+app.get('/api/sync/export', wrap((req, res) => {
+  const out = sync.exportPackage({ at: new Date() });
+  const stamp = out.manifest.exportedAt.replace(/[-:]/g, '').slice(0, 13);
+  res.set({
+    'Content-Type': 'application/zip',
+    'Content-Disposition': `attachment; filename="daily-work-${stamp}.dw"`,
+    'Content-Length': String(out.buffer.length),
+    'Cache-Control': 'no-store',
+  });
+  return res.send(out.buffer);
+}));
+
+const dwBody = express.raw({ type: 'application/octet-stream', limit: '256mb' });
+const requireDwBody = (req) => {
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+    throw Object.assign(new Error('请上传 .dw 文件'), { code: 'DW_REQUIRED', http: 400 });
+  }
+  return req.body;
+};
+
+app.post('/api/sync/import/inspect', dwBody, wrap((req, res) => (
+  res.json(sync.inspectPackage(requireDwBody(req)))
+)));
+
+app.post('/api/sync/import/apply', dwBody, wrap((req, res) => (
+  res.json(sync.applyImportPackage(requireDwBody(req), {
+    allowOverwrite: req.query.overwrite === '1',
+  }))
+)));
 
 app.get('/api/workdays', wrap((req, res) => res.json({ items: sm.listWorkdays() })));
 

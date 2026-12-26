@@ -12,6 +12,8 @@ const EXPECT = {
     'deleteWorkLog', 'deleteTask', 'openWorkday', 'enrollOpenTasks', 'board', 'detail', 'openSession', 'byId', 'cardMessage'],
   '../src/inbox': ['ingestBundle', 'queue', 'convert', 'markFavoriteCleared', 'ignore', 'upsertChatMessage'],
   '../src/tags': ['listTags', 'tagsForTask', 'tagsByTaskIds', 'saveForTask'],
+  '../src/dw-archive': ['createDw', 'readDw'],
+  '../src/sync': ['exportPackage', 'inspectPackage', 'applyImportPackage'],
   '../src/keyword': ['extract', 'candidates', 'normalize'],
   '../src/collector': ['fetchInbox', 'cancelFavorite', 'probe', 'run', 'runText', 'resolveBin', 'resetSpawnMode'],
   '../src/driver': ['open', 'describe'],

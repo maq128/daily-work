@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { cancelHandoffClose } from './clipboard';
-import type { BoardResponse, TaskDetail, TaskSummary, WorkdayGroup } from './types';
+import type { BoardResponse, SyncImportPlan, TaskDetail, TaskSummary, WorkdayGroup } from './types';
 
 const TODAY = '2026-12-22';
 
@@ -71,6 +71,7 @@ interface MockState {
   tasks: Record<'todo' | 'doing' | 'done' | 'hold', TaskSummary[]>;
   detail: TaskDetail;
   prefs: Record<string, unknown>;
+  syncPlan?: SyncImportPlan;
   calls: Array<{ url: string; method: string; headers: Headers; body: unknown }>;
 }
 
@@ -325,6 +326,44 @@ function installFetch(state: MockState) {
     }
     if (pathname === '/api/queue/refresh' && method === 'POST') {
       return reply({ ingest: { read: 1, incomplete: false }, queueCount: state.board.queueCount });
+    }
+    if (pathname === '/api/sync/import/inspect' && method === 'POST') {
+      const plan = state.syncPlan ?? {
+        mode: 'seed',
+        localRevision: '0'.repeat(64),
+        localClean: false,
+        sameDataset: false,
+        package: {
+          datasetId: 'dataset-test',
+          baseRevision: null,
+          revision: 'a'.repeat(64),
+          schemaVersion: '007_sync_state',
+          exportedAt: '2026-12-25T04:00:00.000Z',
+          counts: {},
+          mediaCount: 0,
+        },
+      };
+      return reply(plan);
+    }
+    if (pathname === '/api/sync/import/apply' && method === 'POST') {
+      const plan = state.syncPlan;
+      const overwrite = parsed.searchParams.get('overwrite') === '1';
+      return reply({
+        mode: plan?.mode ?? 'seed',
+        imported: true,
+        package: plan?.package ?? {
+          datasetId: 'dataset-test',
+          baseRevision: null,
+          revision: 'a'.repeat(64),
+          schemaVersion: '007_sync_state',
+          exportedAt: '2026-12-25T04:00:00.000Z',
+          counts: {},
+          mediaCount: 0,
+        },
+        backup: overwrite ? 'backups/pre-import-test' : null,
+        mediaRemoved: [],
+        mediaCleanupFailures: [],
+      });
     }
     return reply({ error: 'NOT_FOUND' }, 404);
   }));
@@ -1231,5 +1270,73 @@ describe('M2 三面板交互', () => {
     await waitFor(() => expect(within(detail).queryByRole('group', { name: '编辑任务标签' })).not.toBeInTheDocument());
     expect(Array.from(detail.querySelectorAll('.task-tag-display .task-tag')).map((tag) => tag.textContent))
       .toEqual(['标签三', '标签一']);
+  });
+
+  it('正常导入 .dw 文件并刷新界面', async () => {
+    const revision = 'b'.repeat(64);
+    state.syncPlan = {
+      mode: 'fast-forward',
+      localRevision: 'a'.repeat(64),
+      localClean: true,
+      sameDataset: true,
+      package: {
+        datasetId: 'dataset-test',
+        baseRevision: 'a'.repeat(64),
+        revision,
+        schemaVersion: '007_sync_state',
+        exportedAt: '2026-12-25T04:00:00.000Z',
+        counts: { task: 1 },
+        mediaCount: 0,
+      },
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const file = new File([new Uint8Array([0x50, 0x4b])], 'peer.dw', { type: 'application/zip' });
+    await user.upload(screen.getByLabelText('选择 .dw 文件'), file);
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'POST' && call.url === '/api/sync/import/apply'
+    ))).toBe(true));
+    const inspect = state.calls.find((call) => call.url === '/api/sync/import/inspect');
+    const apply = state.calls.find((call) => call.url === '/api/sync/import/apply');
+    expect(inspect?.headers.get('x-dwq-request')).toBe('1');
+    expect(inspect?.headers.get('content-type')).toBe('application/octet-stream');
+    expect(apply?.headers.get('x-dwq-request')).toBe('1');
+    expect(await screen.findByRole('status')).toHaveTextContent('已完成交替同步导入');
+    expect(state.calls.filter((call) => call.method === 'GET' && call.url.startsWith('/api/board')).length)
+      .toBeGreaterThanOrEqual(2);
+  });
+
+  it('并行导入必须确认覆盖，确认后自动备份', async () => {
+    const revision = 'c'.repeat(64);
+    state.syncPlan = {
+      mode: 'overwrite-required',
+      localRevision: revision,
+      localClean: false,
+      sameDataset: true,
+      package: {
+        datasetId: 'dataset-test',
+        baseRevision: 'b'.repeat(64),
+        revision: 'd'.repeat(64),
+        schemaVersion: '007_sync_state',
+        exportedAt: '2026-12-25T04:00:00.000Z',
+        counts: { task: 2 },
+        mediaCount: 1,
+      },
+    };
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    const input = screen.getByLabelText('选择 .dw 文件');
+    await user.upload(input, new File([new Uint8Array([0x50, 0x4b])], 'parallel.dw'));
+    const dialog = await screen.findByRole('dialog', { name: '覆盖本机同步数据？' });
+    expect(within(dialog).getByText('parallel.dw', { selector: 'strong' })).toBeInTheDocument();
+    expect(within(dialog).getByText(/待归类队列、忽略名单、运行日志和钉钉身份会保留/)).toBeInTheDocument();
+    expect(state.calls.some((call) => call.url.startsWith('/api/sync/import/apply'))).toBe(false);
+    await user.click(within(dialog).getByRole('button', { name: '确认覆盖' }));
+    await waitFor(() => expect(state.calls.some((call) => (
+      call.method === 'POST' && call.url === '/api/sync/import/apply?overwrite=1'
+    ))).toBe(true));
+    expect(await screen.findByRole('status')).toHaveTextContent('已自动备份本机原数据');
   });
 });

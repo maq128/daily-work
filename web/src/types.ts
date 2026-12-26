@@ -127,3 +127,32 @@ export interface WorkdaysResponse {
 export interface TasksResponse {
   items: TaskSummary[];
 }
+
+export type SyncImportMode = 'seed' | 'fast-forward' | 'already-current' | 'overwrite-required';
+
+export interface SyncPackageMeta {
+  datasetId: string;
+  baseRevision: string | null;
+  revision: string;
+  schemaVersion: string;
+  exportedAt: string;
+  counts: Record<string, number>;
+  mediaCount: number;
+}
+
+export interface SyncImportPlan {
+  mode: SyncImportMode;
+  localRevision: string;
+  localClean: boolean;
+  sameDataset: boolean;
+  package: SyncPackageMeta;
+}
+
+export interface SyncImportResult {
+  mode: SyncImportMode;
+  imported: boolean;
+  package: SyncPackageMeta;
+  backup: string | null;
+  mediaRemoved: string[];
+  mediaCleanupFailures: Array<{ key: string; code: string }>;
+}
