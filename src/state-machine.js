@@ -400,24 +400,31 @@ function board({ today = localDateStr(new Date()) } = {}) {
   });
 }
 
-// A 面板：按状态、关键词、标签和排序读取任务列表，并返回过滤后的全状态数量。
-function listTasksView({ status = null, q = '', sort = 'updated', tagId = '' } = {}) {
+// A 面板：按状态、关键词、标签和排序读取任务列表，并返回过滤后与全量状态数量。
+function listTasksView({ status = null, q = '', sort = 'updated', tagIds = [] } = {}) {
   if (status !== null && status !== '' && !STATES.includes(status)) fail('BAD_STATE', `未知状态: ${status}`);
   const order = sort === 'created' ? 't.created_at DESC, t.id DESC' : 't.updated_at DESC, t.id DESC';
   const rows = db().prepare(`SELECT t.* FROM task t ORDER BY ${order}`).all();
   const needle = String(q || '').trim().toLowerCase();
-  const wantedTag = String(tagId || '').trim();
-  const filtered = shapeTasks(rows).filter((task) => {
-    if (wantedTag && !task.tags.some((tag) => tag.id === wantedTag)) return false;
+  const wantedTagIds = new Set((Array.isArray(tagIds) ? tagIds : [tagIds])
+    .map((tagId) => String(tagId || '').trim())
+    .filter(Boolean));
+  const allItems = shapeTasks(rows);
+  const countByStatus = (items) => {
+    const counts = Object.fromEntries(STATES.map((state) => [state, 0]));
+    for (const task of items) counts[task.status] += 1;
+    return counts;
+  };
+  const filtered = allItems.filter((task) => {
+    if (wantedTagIds.size && !task.tags.some((tag) => wantedTagIds.has(tag.id))) return false;
     if (!needle) return true;
     return [task.title, task.note, task.cardMessage && task.cardMessage.text]
       .some((value) => String(value || '').toLowerCase().includes(needle));
   });
-  const counts = Object.fromEntries(STATES.map((state) => [state, 0]));
-  for (const task of filtered) counts[task.status] += 1;
   return {
     items: status ? filtered.filter((task) => task.status === status) : filtered,
-    counts,
+    counts: countByStatus(filtered),
+    totalCounts: countByStatus(allItems),
   };
 }
 

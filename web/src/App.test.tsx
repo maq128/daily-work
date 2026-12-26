@@ -147,9 +147,12 @@ function installFetch(state: MockState) {
     if (pathname === '/api/tasks' && method === 'GET') {
       const status = parsed.searchParams.get('status') as keyof MockState['tasks'];
       const needle = (parsed.searchParams.get('q') || '').trim().toLowerCase();
-      const tagId = parsed.searchParams.get('tagId') || '';
-      const matching = Object.values(state.tasks).flat().filter((task) => {
-        if (tagId && !task.tags.some((tag) => tag.id === tagId)) return false;
+      const tagIds = parsed.searchParams.getAll('tagId');
+      const allTasks = Object.values(state.tasks).flat();
+      const totalCounts = { todo: 0, doing: 0, done: 0, hold: 0 };
+      for (const task of allTasks) totalCounts[task.status] += 1;
+      const matching = allTasks.filter((task) => {
+        if (tagIds.length && !task.tags.some((tag) => tagIds.includes(tag.id))) return false;
         if (!needle) return true;
         return [task.title, task.note, task.cardMessage?.text]
           .some((value) => String(value ?? '').toLowerCase().includes(needle));
@@ -159,6 +162,7 @@ function installFetch(state: MockState) {
       return reply({
         items: status ? matching.filter((task) => task.status === status) : matching,
         counts,
+        totalCounts,
       });
     }
     if (pathname === '/api/workday/open' && method === 'POST') {
@@ -1012,11 +1016,17 @@ describe('M2 三面板交互', () => {
     render(<App />);
     await screen.findByText('整理周报');
     const taskPanel = screen.getByLabelText('任务列表');
-    const search = within(taskPanel).getByLabelText('筛选所有页签');
+    const tagToggle = within(taskPanel).getByRole('button', { name: '按标签筛选' });
+    const search = within(taskPanel).getByLabelText('对任务进行文字筛选');
     const sort = within(taskPanel).getByLabelText('任务排序');
     const tabs = within(taskPanel).getByRole('tablist', { name: '任务状态' });
+    expect(search).toHaveAttribute('placeholder', '对任务进行文字筛选（匹配标题、备注和消息快照）');
+    expect(tagToggle.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(search.compareDocumentPosition(sort) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(search.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(sort.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tagToggle.parentElement?.querySelector('.button-tooltip'))
+      .toHaveTextContent('按住 Ctrl 点击可多选');
 
     const countOf = (label: string) => {
       const tab = within(tabs).getByRole('tab', { name: new RegExp(label) });
@@ -1033,20 +1043,31 @@ describe('M2 三面板交互', () => {
     await waitFor(() => {
       const last = state.calls.filter((call) => call.method === 'GET' && call.url.startsWith('/api/tasks?')).at(-1);
       expect(new URLSearchParams(last?.url.split('?')[1]).get('q')).toBe('周报');
-      expect(countOf('待处理')).toBe('1');
-      expect(countOf('处理中')).toBe('0');
-      expect(countOf('已处理')).toBe('1');
-      expect(countOf('搁置')).toBe('0');
+      expect(countOf('待处理')).toBe('1/1');
+      expect(countOf('处理中')).toBe('0/1');
+      expect(countOf('已处理')).toBe('1/1');
+      expect(countOf('搁置')).toBe('0/0');
     });
+    const todoTab = within(tabs).getByRole('tab', { name: /待处理/ });
+    expect(todoTab.querySelector('.tab-count-filtered')).toHaveTextContent('1');
+    expect(todoTab.querySelector('.tab-count-total')).toHaveTextContent('1');
     expect(within(taskPanel).queryByText('编写代码')).not.toBeInTheDocument();
 
     await user.click(within(tabs).getByRole('tab', { name: /已处理/ }));
     expect(await within(taskPanel).findByText('归档周报')).toBeInTheDocument();
-    expect(countOf('待处理')).toBe('1');
-    expect(countOf('已处理')).toBe('1');
+    expect(countOf('待处理')).toBe('1/1');
+    expect(countOf('已处理')).toBe('1/1');
+    await user.clear(search);
+    await waitFor(() => {
+      expect(countOf('待处理')).toBe('1');
+      expect(countOf('处理中')).toBe('1');
+      expect(countOf('已处理')).toBe('1');
+      expect(countOf('搁置')).toBe('0');
+    });
+    expect(within(tabs).getByRole('tab', { name: /待处理/ }).querySelector('.tab-count-filtered')).toBeNull();
   });
 
-  it('A 区标签筛选列出全局标签，支持单选、再次点击取消和关闭清除', async () => {
+  it('A 区标签筛选支持普通点击单选、Ctrl 点击多选和关闭清除', async () => {
     const urgent: TaskTag = { id: 'tag-urgent', name: '紧急' };
     const backend: TaskTag = { id: 'tag-backend', name: '后端' };
     const todoTask = taskSummary({ id: 't-todo', title: '紧急周报', tags: [urgent] });
@@ -1060,46 +1081,127 @@ describe('M2 三面板交互', () => {
     await screen.findByText('紧急周报');
     const taskPanel = screen.getByLabelText('任务列表');
     const toggle = within(taskPanel).getByRole('button', { name: '按标签筛选' });
+    const toggleAnchor = toggle.parentElement!;
     expect(within(taskPanel).queryByRole('group', { name: '按标签筛选' })).not.toBeInTheDocument();
+    expect(toggleAnchor).not.toHaveClass('tooltip-dismissed');
     await user.click(toggle);
+    expect(toggleAnchor).toHaveClass('tooltip-dismissed');
+    expect(toggle).not.toHaveFocus();
+    fireEvent.mouseLeave(toggleAnchor);
+    expect(toggleAnchor).not.toHaveClass('tooltip-dismissed');
     const tagGroup = within(taskPanel).getByRole('group', { name: '按标签筛选' });
     expect(within(tagGroup).getAllByRole('button').map((button) => button.textContent)).toEqual(['紧急', '后端']);
+    expect(document.querySelector('.tag-filter-add-badge')).toBeNull();
+    fireEvent.pointerEnter(tagGroup, { pointerType: 'mouse', clientX: 120, clientY: 90, ctrlKey: true });
+    const pointerBadge = document.querySelector<HTMLElement>('.tag-filter-add-badge');
+    expect(pointerBadge).not.toBeNull();
+    expect(pointerBadge?.style.left).toBe('120px');
+    expect(pointerBadge?.style.top).toBe('90px');
+    fireEvent.pointerLeave(tagGroup);
+    expect(document.querySelector('.tag-filter-add-badge')).toBeNull();
     const countOf = (label: string) => (
       within(taskPanel).getByRole('tab', { name: new RegExp(label) }).querySelector('.tab-count')?.textContent
     );
-    const lastTagId = () => {
+    const lastTagIds = () => {
       const last = state.calls.filter((call) => call.method === 'GET' && call.url.startsWith('/api/tasks?')).at(-1);
-      return new URLSearchParams(last?.url.split('?')[1]).get('tagId');
+      return new URLSearchParams(last?.url.split('?')[1]).getAll('tagId');
     };
 
     const urgentButton = within(tagGroup).getByRole('button', { name: '紧急' });
+    const backendButton = within(tagGroup).getByRole('button', { name: '后端' });
     await user.click(urgentButton);
     await waitFor(() => {
-      expect(lastTagId()).toBe(urgent.id);
-      expect(countOf('待处理')).toBe('1');
-      expect(countOf('处理中')).toBe('0');
-      expect(countOf('已处理')).toBe('1');
-      expect(countOf('搁置')).toBe('0');
+      expect(lastTagIds()).toEqual([urgent.id]);
+      expect(countOf('待处理')).toBe('1/1');
+      expect(countOf('处理中')).toBe('0/1');
+      expect(countOf('已处理')).toBe('1/1');
+      expect(countOf('搁置')).toBe('0/0');
     });
     expect(urgentButton).toHaveAttribute('aria-pressed', 'true');
+    expect(backendButton).toHaveAttribute('aria-pressed', 'false');
     expect(within(taskPanel).queryByText('后端开发')).not.toBeInTheDocument();
 
-    await user.click(urgentButton);
+    fireEvent.pointerMove(tagGroup, { pointerType: 'mouse', clientX: 132, clientY: 96, ctrlKey: false });
+    await user.keyboard('{Control>}');
+    expect(document.querySelector<HTMLElement>('.tag-filter-add-badge')?.style.left).toBe('132px');
+    await user.click(backendButton);
+    expect(document.querySelector('.tag-filter-add-badge')).not.toBeNull();
+    await user.keyboard('{/Control}');
+    expect(document.querySelector('.tag-filter-add-badge')).toBeNull();
+    await user.keyboard('{Control>}');
+    expect(document.querySelector('.tag-filter-add-badge')).not.toBeNull();
+    fireEvent.blur(window);
+    expect(document.querySelector('.tag-filter-add-badge')).toBeNull();
+    await user.keyboard('{/Control}');
     await waitFor(() => {
-      expect(lastTagId()).toBeNull();
-      expect(countOf('处理中')).toBe('1');
+      expect(lastTagIds()).toEqual([urgent.id, backend.id]);
+      expect(countOf('待处理')).toBe('1/1');
+      expect(countOf('处理中')).toBe('1/1');
+      expect(countOf('已处理')).toBe('1/1');
+      expect(countOf('搁置')).toBe('0/0');
+    });
+    expect(urgentButton).toHaveAttribute('aria-pressed', 'true');
+    expect(backendButton).toHaveAttribute('aria-pressed', 'true');
+
+    await user.keyboard('{Control>}');
+    await user.click(urgentButton);
+    await user.keyboard('{/Control}');
+    await waitFor(() => {
+      expect(lastTagIds()).toEqual([backend.id]);
+      expect(countOf('待处理')).toBe('0/1');
+      expect(countOf('处理中')).toBe('1/1');
+      expect(countOf('已处理')).toBe('1/1');
     });
     expect(urgentButton).toHaveAttribute('aria-pressed', 'false');
+    expect(backendButton).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(within(tagGroup).getByRole('button', { name: '后端' }));
-    await waitFor(() => expect(lastTagId()).toBe(backend.id));
+    await user.keyboard('{Control>}');
+    await user.click(urgentButton);
+    await user.keyboard('{/Control}');
+    await waitFor(() => expect(lastTagIds()).toEqual([backend.id, urgent.id]));
+    await user.click(backendButton);
+    await waitFor(() => {
+      expect(lastTagIds()).toEqual([backend.id]);
+      expect(urgentButton).toHaveAttribute('aria-pressed', 'false');
+      expect(backendButton).toHaveAttribute('aria-pressed', 'true');
+    });
+
     await user.click(toggle);
     expect(within(taskPanel).queryByRole('group', { name: '按标签筛选' })).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(lastTagId()).toBeNull();
+      expect(lastTagIds()).toEqual([]);
       expect(countOf('处理中')).toBe('1');
       expect(countOf('已处理')).toBe('1');
     });
+    await user.click(toggle);
+    expect(within(taskPanel).getByRole('button', { name: '后端' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(taskPanel).getByRole('button', { name: '紧急' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('文字筛选在中文输入法组合期间不生效，完成上屏后才筛选', async () => {
+    render(<App />);
+    await screen.findByText('任务一');
+    const taskPanel = screen.getByLabelText('任务列表');
+    const search = within(taskPanel).getByLabelText('对任务进行文字筛选');
+    const taskQueries = () => state.calls.filter((call) => (
+      call.method === 'GET' && call.url.startsWith('/api/tasks?')
+    ));
+    const before = taskQueries().length;
+
+    fireEvent.compositionStart(search);
+    fireEvent.change(search, { target: { value: 'renwu' } });
+    fireEvent.change(search, { target: { value: '任务' } });
+    expect(search).toHaveValue('任务');
+    expect(taskQueries()).toHaveLength(before);
+
+    fireEvent.compositionEnd(search, { data: '任务' });
+    await waitFor(() => {
+      const last = taskQueries().at(-1);
+      expect(new URLSearchParams(last?.url.split('?')[1]).get('q')).toBe('任务');
+    });
+    const committedCount = taskQueries().length;
+    fireEvent.change(search, { target: { value: '任务' } });
+    expect(taskQueries()).toHaveLength(committedCount);
   });
 
   it('新建任务表单可通过“排入今天”按钮直接创建并排入今天', async () => {

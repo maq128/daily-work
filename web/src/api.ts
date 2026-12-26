@@ -59,10 +59,12 @@ export const api = {
     method: 'PUT',
     body: JSON.stringify(prefs),
   }),
-  tasks: (status: TaskStatus, sort: 'updated' | 'created', q = '', tagId = '') => {
+  tasks: (status: TaskStatus, sort: 'updated' | 'created', q = '', tagIds: string[] = []) => {
     const params = new URLSearchParams({ status, sort });
     if (q.trim()) params.set('q', q.trim());
-    if (tagId) params.set('tagId', tagId);
+    for (const tagId of tagIds) {
+      if (tagId) params.append('tagId', tagId);
+    }
     return request<TasksResponse>(`/api/tasks?${params.toString()}`);
   },
   tags: () => request<{ items: TaskTag[] }>('/api/tags'),

@@ -91,11 +91,12 @@ app.get('/api/board', wrap((req, res) => {
 }));
 
 app.get('/api/tasks', wrap((req, res) => {
+  const rawTagIds = req.query.tagId;
   res.json(sm.listTasksView({
     status: req.query.status ? String(req.query.status) : null,
     q: req.query.q ? String(req.query.q) : '',
     sort: req.query.sort === 'created' ? 'created' : 'updated',
-    tagId: req.query.tagId ? String(req.query.tagId) : '',
+    tagIds: Array.isArray(rawTagIds) ? rawTagIds.map(String) : (rawTagIds ? [String(rawTagIds)] : []),
   }));
 }));
 

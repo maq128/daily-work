@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import type { FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime } from './format';
 import { TaskTagBadges } from './TaskTags';
 import { TooltipButton } from './TooltipButton';
@@ -9,13 +10,14 @@ import { useMessageHandoff } from './useMessageHandoff';
 interface Props {
   activeStatus: TaskStatus;
   counts: Partial<Record<TaskStatus, number>>;
+  totalCounts: Partial<Record<TaskStatus, number>>;
   tasks: TaskSummary[];
   focusTaskId: string | null;
   sort: 'updated' | 'created';
   filter: string;
   availableTags: TaskTag[];
   tagFilterEnabled: boolean;
-  selectedTagId: string;
+  selectedTagIds: string[];
   queue: QueueItem[];
   queueCount: number;
   currentTaskId: string | null;
@@ -30,7 +32,7 @@ interface Props {
   onSortChange: (sort: 'updated' | 'created') => void;
   onFilterChange: (value: string) => void;
   onTagFilterEnabledChange: (enabled: boolean) => void;
-  onTagSelect: (tagId: string) => void;
+  onTagSelect: (tagId: string, additive: boolean) => void;
   onSelectTask: (id: string) => void;
   onEnterToday: (id: string) => void;
   onConvert: (payload: {
@@ -76,13 +78,14 @@ function CompactMessageCard({
 export function TaskPanel({
   activeStatus,
   counts,
+  totalCounts,
   tasks,
   focusTaskId,
   sort,
   filter,
   availableTags,
   tagFilterEnabled,
-  selectedTagId,
+  selectedTagIds,
   queue,
   queueCount,
   currentTaskId,
@@ -116,7 +119,17 @@ export function TaskPanel({
   const [deleteTarget, setDeleteTarget] = useState<TaskSummary | null>(null);
   const [deleteConfirmTitle, setDeleteConfirmTitle] = useState('');
   const deleteConfirmRef = useRef<HTMLInputElement>(null);
+  const [searchDraft, setSearchDraft] = useState(filter);
+  const searchComposingRef = useRef(false);
+  const committedFilterRef = useRef(filter);
+  const [tagFilterPointer, setTagFilterPointer] = useState<{ x: number; y: number } | null>(null);
+  const [ctrlSelecting, setCtrlSelecting] = useState(false);
   const { handoffHint, manualKeyword, handoffMessage } = useMessageHandoff();
+
+  useEffect(() => {
+    committedFilterRef.current = filter;
+    setSearchDraft(filter);
+  }, [filter]);
 
   useEffect(() => {
     if (manualOpen) manualTitleRef.current?.focus();
@@ -132,6 +145,32 @@ export function TaskPanel({
   useEffect(() => {
     if (deleteTarget) deleteConfirmRef.current?.focus();
   }, [deleteTarget]);
+
+  useEffect(() => {
+    if (!tagFilterEnabled) {
+      setCtrlSelecting(false);
+      setTagFilterPointer(null);
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Control') setCtrlSelecting(true);
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Control') setCtrlSelecting(false);
+    };
+    const onBlur = () => {
+      setCtrlSelecting(false);
+      setTagFilterPointer(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [tagFilterEnabled]);
 
   const openConvert = (item: QueueItem) => {
     setConvertingId(item.openMessageId);
@@ -187,6 +226,30 @@ export function TaskPanel({
   };
 
   const deleting = Boolean(deleteTarget && actionBusy === `delete:${deleteTarget.id}`);
+  const hasActiveFilters = Boolean(filter.trim())
+    || (tagFilterEnabled && selectedTagIds.length > 0);
+
+  const commitFilter = (value: string) => {
+    if (value === committedFilterRef.current) return;
+    committedFilterRef.current = value;
+    onFilterChange(value);
+  };
+
+  const updateSearchDraft = (value: string) => {
+    setSearchDraft(value);
+    if (!searchComposingRef.current) commitFilter(value);
+  };
+
+  const updateTagFilterPointer = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === 'touch') return;
+    setTagFilterPointer({ x: event.clientX, y: event.clientY });
+    setCtrlSelecting(event.ctrlKey);
+  };
+
+  const clearTagFilterPointer = () => {
+    setTagFilterPointer(null);
+    setCtrlSelecting(false);
+  };
 
   return (
     <section className="panel task-panel" aria-label="任务列表">
@@ -246,13 +309,32 @@ export function TaskPanel({
       </div>
 
       <div className="toolbar">
+        <TooltipButton
+          className={`tag-filter-toggle ${tagFilterEnabled ? 'active' : ''}`}
+          tip={'点击开启或关闭标签筛选。\n开启后普通点击标签为单选；按住 Ctrl 点击可多选；\n多选时匹配任一选中标签。关闭会清空已选标签。'}
+          placement="bottom"
+          anchorClassName="tag-filter-anchor"
+          dismissOnClick
+          aria-label="按标签筛选"
+          aria-pressed={tagFilterEnabled}
+          onClick={() => onTagFilterEnabledChange(!tagFilterEnabled)}
+        >
+          标签筛选
+        </TooltipButton>
         <input
           className="search-input"
           type="search"
-          value={filter}
-          placeholder="筛选所有页签"
-          aria-label="筛选所有页签"
-          onChange={(event) => onFilterChange(event.target.value)}
+          value={searchDraft}
+          placeholder="对任务进行文字筛选（匹配标题、备注和消息快照）"
+          aria-label="对任务进行文字筛选"
+          onCompositionStart={() => { searchComposingRef.current = true; }}
+          onCompositionEnd={(event) => {
+            searchComposingRef.current = false;
+            const value = event.currentTarget.value;
+            setSearchDraft(value);
+            commitFilter(value);
+          }}
+          onChange={(event) => updateSearchDraft(event.target.value)}
         />
         <select
           className="sort-select"
@@ -263,28 +345,27 @@ export function TaskPanel({
           <option value="updated">最近更新</option>
           <option value="created">创建时间</option>
         </select>
-        <button
-          type="button"
-          className={`tag-filter-toggle ${tagFilterEnabled ? 'active' : ''}`}
-          aria-label="按标签筛选"
-          aria-pressed={tagFilterEnabled}
-          onClick={() => onTagFilterEnabledChange(!tagFilterEnabled)}
-        >
-          标签筛选
-        </button>
       </div>
 
       {tagFilterEnabled && (
-        <div className="tag-filter-list" role="group" aria-label="按标签筛选">
+        <div
+          className="tag-filter-list"
+          role="group"
+          aria-label="按标签筛选"
+          onPointerEnter={updateTagFilterPointer}
+          onPointerMove={updateTagFilterPointer}
+          onPointerLeave={clearTagFilterPointer}
+          onPointerCancel={clearTagFilterPointer}
+        >
           {availableTags.length === 0 ? (
             <span className="tag-filter-empty">暂无可用标签</span>
           ) : availableTags.map((tag) => (
             <button
               key={tag.id}
               type="button"
-              className={`tag-filter-chip ${selectedTagId === tag.id ? 'selected' : ''}`}
-              aria-pressed={selectedTagId === tag.id}
-              onClick={() => onTagSelect(tag.id)}
+              className={`tag-filter-chip ${selectedTagIds.includes(tag.id) ? 'selected' : ''}`}
+              aria-pressed={selectedTagIds.includes(tag.id)}
+              onClick={(event) => onTagSelect(tag.id, event.ctrlKey)}
             >
               {tag.name}
             </button>
@@ -304,7 +385,17 @@ export function TaskPanel({
           >
             <span>{STATUS_LABEL[status]}</span>
             <span className="tab-meta">
-              <span className="tab-count">{counts[status] ?? 0}</span>
+              <span className="tab-count">
+                {hasActiveFilters
+                  ? (
+                    <>
+                      <strong className="tab-count-filtered">{counts[status] ?? 0}</strong>
+                      <span className="tab-count-divider">/</span>
+                      <span className="tab-count-total">{totalCounts[status] ?? 0}</span>
+                    </>
+                  )
+                  : counts[status] ?? 0}
+              </span>
             </span>
           </button>
         ))}
@@ -567,6 +658,14 @@ export function TaskPanel({
             </div>
           </section>
         </div>
+      )}
+      {tagFilterEnabled && ctrlSelecting && tagFilterPointer && createPortal(
+        <span
+          className="tag-filter-add-badge"
+          style={{ left: tagFilterPointer.x, top: tagFilterPointer.y }}
+          aria-hidden="true"
+        />,
+        document.body,
       )}
     </section>
   );

@@ -48,9 +48,10 @@ export default function App() {
   const [workdays, setWorkdays] = useState<WorkdayGroup[]>([]);
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [taskCounts, setTaskCounts] = useState<Partial<Record<TaskStatus, number>>>({});
+  const [totalTaskCounts, setTotalTaskCounts] = useState<Partial<Record<TaskStatus, number>>>({});
   const [availableTags, setAvailableTags] = useState<TaskTag[]>([]);
   const [tagFilterEnabled, setTagFilterEnabled] = useState(false);
-  const [selectedTagId, setSelectedTagId] = useState('');
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [focusTaskId, setFocusTaskId] = useState<string | null>(null);
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [expandedDate, setExpandedDate] = useState<string | null>(null);
@@ -153,9 +154,10 @@ export default function App() {
     try {
       const result = await api.tags();
       setAvailableTags(result.items);
-      setSelectedTagId((current) => (
-        current && result.items.some((tag) => tag.id === current) ? current : ''
-      ));
+      setSelectedTagIds((current) => {
+        const next = current.filter((id) => result.items.some((tag) => tag.id === id));
+        return next.length === current.length ? current : next;
+      });
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -163,11 +165,12 @@ export default function App() {
 
   const loadTasksFor = useCallback(async (status: TaskStatus) => {
     const requestId = ++tasksRequestIdRef.current;
-    const result = await api.tasks(status, sort, filter, tagFilterEnabled ? selectedTagId : '');
+    const result = await api.tasks(status, sort, filter, tagFilterEnabled ? selectedTagIds : []);
     if (requestId !== tasksRequestIdRef.current) return;
     setTasks(result.items);
     setTaskCounts(result.counts ?? {});
-  }, [filter, selectedTagId, sort, tagFilterEnabled]);
+    setTotalTaskCounts(result.totalCounts ?? {});
+  }, [filter, selectedTagIds, sort, tagFilterEnabled]);
 
   const loadTasks = useCallback(async () => {
     setLoadingTasks(true);
@@ -603,11 +606,19 @@ export default function App() {
 
   const changeTagFilterEnabled = (enabled: boolean) => {
     setTagFilterEnabled(enabled);
-    if (!enabled) setSelectedTagId('');
+    if (!enabled) setSelectedTagIds([]);
   };
 
-  const selectTagFilter = (tagId: string) => {
-    setSelectedTagId((current) => (current === tagId ? '' : tagId));
+  const selectTagFilter = (tagId: string, additive: boolean) => {
+    setSelectedTagIds((current) => {
+      if (additive) {
+        return current.includes(tagId)
+          ? current.filter((id) => id !== tagId)
+          : [...current, tagId];
+      }
+      if (current.length === 1 && current[0] === tagId) return [];
+      return [tagId];
+    });
   };
 
   useEffect(() => {
@@ -691,13 +702,14 @@ export default function App() {
         <TaskPanel
           activeStatus={activeStatus}
           counts={taskCounts}
+          totalCounts={totalTaskCounts}
           tasks={tasks}
           focusTaskId={focusTaskId}
           sort={sort}
           filter={filter}
           availableTags={availableTags}
           tagFilterEnabled={tagFilterEnabled}
-          selectedTagId={selectedTagId}
+          selectedTagIds={selectedTagIds}
           queue={board?.queue ?? []}
           queueCount={board?.queueCount ?? 0}
           currentTaskId={detail?.id ?? null}

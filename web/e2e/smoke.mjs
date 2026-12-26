@@ -436,31 +436,114 @@ try {
   assert.deepEqual(await page.locator('.task-panel .task-card .task-tag').allTextContents(), ['紧急', '前端']);
 
   const taskPanel = page.locator('.task-panel');
-  const searchInput = taskPanel.getByLabel('筛选所有页签');
+  const searchInput = taskPanel.getByLabel('对任务进行文字筛选');
+  assert.equal(await searchInput.getAttribute('placeholder'), '对任务进行文字筛选（匹配标题、备注和消息快照）');
   const sortSelect = taskPanel.getByLabel('任务排序');
   const statusTabs = taskPanel.getByRole('tablist', { name: '任务状态' });
+  const tagFilterToggle = taskPanel.getByRole('button', { name: '按标签筛选' });
+  const toggleBox = await tagFilterToggle.boundingBox();
   const searchBox = await searchInput.boundingBox();
   const sortBox = await sortSelect.boundingBox();
   const tabsBox = await statusTabs.boundingBox();
-  assert.ok(searchBox && sortBox && tabsBox);
+  assert.ok(toggleBox && searchBox && sortBox && tabsBox);
+  assert.ok(toggleBox.x < searchBox.x && searchBox.x < sortBox.x);
   assert.ok(searchBox.y + searchBox.height <= tabsBox.y);
   assert.ok(sortBox.y + sortBox.height <= tabsBox.y);
-  const tagFilterToggle = taskPanel.getByRole('button', { name: '按标签筛选' });
+  const tagTooltip = tagFilterToggle.locator('xpath=..').locator('.button-tooltip');
+  await tagFilterToggle.focus();
+  assert.equal(await tagTooltip.isVisible(), false);
+  await tagFilterToggle.hover();
+  await tagTooltip.waitFor({ state: 'visible' });
+  assert.match(await tagTooltip.textContent(), /按住 Ctrl 点击可多选/);
+  const tagTooltipBox = await tagTooltip.boundingBox();
+  assert.ok(tagTooltipBox && tagTooltipBox.x >= 0 && tagTooltipBox.x + tagTooltipBox.width <= 1440);
+  const tagTooltipLayout = await tagTooltip.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return {
+      lines: new Set(Array.from(range.getClientRects()).map((rect) => Math.round(rect.top))).size,
+      width: element.getBoundingClientRect().width,
+    };
+  });
+  assert.equal(tagTooltipLayout.lines, 3);
+  assert.ok(tagTooltipLayout.width > 260);
   await tagFilterToggle.click();
+  await tagTooltip.waitFor({ state: 'hidden' });
   const tagFilterList = taskPanel.getByRole('group', { name: '按标签筛选' });
   assert.deepEqual(await tagFilterList.getByRole('button').allTextContents(), ['紧急', '前端']);
   const urgentFilter = tagFilterList.getByRole('button', { name: '紧急' });
+  const frontendFilter = tagFilterList.getByRole('button', { name: '前端' });
   await urgentFilter.click();
   assert.equal(await urgentFilter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await urgentFilter.evaluate((element) => getComputedStyle(element).cursor), 'pointer');
+  await page.keyboard.down('Control');
+  const addBadge = page.locator('.tag-filter-add-badge');
+  await addBadge.waitFor();
+  const badgeBeforeMove = await addBadge.boundingBox();
+  const badgeShape = await addBadge.evaluate((element) => {
+    const style = getComputedStyle(element);
+    const horizontal = getComputedStyle(element, '::before');
+    const vertical = getComputedStyle(element, '::after');
+    return {
+      backgroundColor: style.backgroundColor,
+      borderColor: style.borderColor,
+      plusColor: horizontal.backgroundColor,
+      pointerEvents: style.pointerEvents,
+      transform: style.transform,
+      width: style.width,
+      height: style.height,
+      horizontalWidth: horizontal.width,
+      horizontalHeight: horizontal.height,
+      verticalWidth: vertical.width,
+      verticalHeight: vertical.height,
+    };
+  });
+  assert.deepEqual(badgeShape, {
+    backgroundColor: 'rgb(255, 255, 255)',
+    borderColor: 'rgb(31, 36, 41)',
+    plusColor: 'rgb(31, 36, 41)',
+    pointerEvents: 'none',
+    transform: 'matrix(1, 0, 0, 1, 9, 24)',
+    width: '14px',
+    height: '14px',
+    horizontalWidth: '8px',
+    horizontalHeight: '2px',
+    verticalWidth: '2px',
+    verticalHeight: '8px',
+  });
+  assert.equal(await urgentFilter.evaluate((element) => getComputedStyle(element).cursor), 'pointer');
+  await frontendFilter.click();
+  await page.waitForFunction(() => Boolean(document.querySelector('.tag-filter-add-badge')));
+  const badgeAfterMove = await addBadge.boundingBox();
+  assert.ok(badgeBeforeMove && badgeAfterMove && badgeAfterMove.x > badgeBeforeMove.x);
+  await page.keyboard.up('Control');
+  await addBadge.waitFor({ state: 'detached' });
+  assert.equal(await frontendFilter.evaluate((element) => getComputedStyle(element).cursor), 'pointer');
+  assert.equal(await urgentFilter.getAttribute('aria-pressed'), 'true');
+  assert.equal(await frontendFilter.getAttribute('aria-pressed'), 'true');
+  const filteredCountStyle = await page.locator('.status-tab .tab-count-filtered').first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, fontWeight: style.fontWeight };
+  });
+  const totalCountStyle = await page.locator('.status-tab .tab-count-total').first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { color: style.color, fontWeight: style.fontWeight };
+  });
+  assert.equal(filteredCountStyle.color, 'rgb(29, 39, 51)');
+  assert.equal(filteredCountStyle.fontWeight, '800');
+  assert.notEqual(filteredCountStyle.color, totalCountStyle.color);
+  assert.ok(Number(filteredCountStyle.fontWeight) > Number(totalCountStyle.fontWeight));
   await searchInput.fill('绝对不存在的筛选词');
   await taskPanel.getByText('当前筛选条件下没有匹配项。').waitFor();
   await page.waitForFunction(() => (
-    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',') === '0,0,0,0'
+    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',')
+      === '0/1,0/0,0/0,0/0'
   ));
   await searchInput.fill('');
   await page.locator('.task-panel .task-card').waitFor();
   await page.waitForFunction(() => (
-    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',') === '1,0,0,0'
+    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',')
+      === '1/1,0/0,0/0,0/0'
   ));
   for (const width of [900, 800, 700]) {
     await page.setViewportSize({ width, height: 900 });
@@ -469,11 +552,22 @@ try {
   await page.setViewportSize({ width: 1440, height: 980 });
   await tagFilterToggle.click();
   assert.equal(await tagFilterList.count(), 0);
+  await page.waitForFunction(() => (
+    Array.from(document.querySelectorAll('.status-tab .tab-count')).map((node) => node.textContent).join(',')
+      === '1,0,0,0'
+  ));
+  assert.equal(await page.locator('.status-tab .tab-count-filtered').count(), 0);
+  await tagFilterToggle.click();
+  assert.equal(await tagFilterList.getByRole('button', { name: '紧急', exact: true }).getAttribute('aria-pressed'), 'false');
+  assert.equal(await tagFilterList.getByRole('button', { name: '前端', exact: true }).getAttribute('aria-pressed'), 'false');
+  await tagFilterToggle.click();
 
   const statusGroup = detail.getByRole('radiogroup', { name: '任务状态' });
   assert.deepEqual(await statusGroup.getByRole('radio').allTextContents(), ['待处理', '处理中', '已处理', '搁置']);
   const doingStatus = statusGroup.getByRole('radio', { name: '处理中' });
   const doingTooltip = doingStatus.locator('xpath=..').locator('.button-tooltip');
+  await doingStatus.focus();
+  assert.equal(await doingTooltip.isVisible(), false);
   await doingStatus.hover();
   await doingTooltip.waitFor({ state: 'visible' });
   assert.match(await doingTooltip.textContent(), /排入今天的工作日/);

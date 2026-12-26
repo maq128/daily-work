@@ -57,6 +57,7 @@ test('标签按全局顺序展示，保存时原子更新选择、新增、重�
 });
 
 test('A 区关键词与标签过滤跨全部状态，并返回过滤后的页签数量', () => {
+  const before = sm.listTasksView({}).totalCounts;
   const todoTask = sm.createTask({ title: '整理周报', source: 'manual' });
   const doingTask = sm.createTask({ title: '整理代码', source: 'manual' });
   const holdTask = sm.createTask({ title: '回复客户', note: '等待周报确认', source: 'manual' });
@@ -93,18 +94,28 @@ test('A 区关键词与标签过滤跨全部状态，并返回过滤后的页签
   const byText = sm.listTasksView({ status: 'todo', q: '周报' });
   assert.deepEqual(byText.items.map((task) => task.id), [todoTask.id]);
   assert.deepEqual(byText.counts, { todo: 1, doing: 0, done: 0, hold: 1 });
+  assert.deepEqual(byText.totalCounts, {
+    todo: before.todo + 1,
+    doing: before.doing + 1,
+    done: before.done + 1,
+    hold: before.hold + 1,
+  });
 
-  const byTag = sm.listTasksView({ status: 'todo', tagId: urgent.id });
+  const byTag = sm.listTasksView({ status: 'todo', tagIds: [urgent.id] });
   assert.deepEqual(byTag.items.map((task) => task.id), [todoTask.id]);
   assert.deepEqual(byTag.counts, { todo: 1, doing: 0, done: 0, hold: 1 });
 
-  const combined = sm.listTasksView({ status: 'hold', q: '周报', tagId: urgent.id });
+  const combined = sm.listTasksView({ status: 'hold', q: '周报', tagIds: [urgent.id] });
   assert.deepEqual(combined.items.map((task) => task.id), [holdTask.id]);
   assert.deepEqual(combined.counts, { todo: 1, doing: 0, done: 0, hold: 1 });
 
-  const filteredAll = sm.listTasksView({ status: 'doing', tagId: backend.id });
+  const filteredAll = sm.listTasksView({ status: 'doing', tagIds: [backend.id] });
   assert.deepEqual(filteredAll.items.map((task) => task.id), [doingTask.id]);
   assert.deepEqual(filteredAll.counts, { todo: 0, doing: 1, done: 1, hold: 0 });
+
+  const anyTag = sm.listTasksView({ status: 'doing', tagIds: [urgent.id, backend.id] });
+  assert.deepEqual(anyTag.items.map((task) => task.id), [doingTask.id]);
+  assert.deepEqual(anyTag.counts, { todo: 1, doing: 1, done: 1, hold: 1 });
 });
 
 test('标签名称与保存草稿校验失败时不落库', () => {
