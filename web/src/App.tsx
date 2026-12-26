@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
-import { api } from './api';
+import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { ApiError, api } from './api';
+import type { DesktopConfig } from './desktop';
 import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskPanel } from './TaskPanel';
 import { WorkdayPanel } from './WorkdayPanel';
@@ -61,6 +62,12 @@ export default function App() {
     plan: SyncImportPlan;
     fileName: string;
   } | null>(null);
+  const [desktopConfigOpen, setDesktopConfigOpen] = useState(false);
+  const [desktopConfigSaving, setDesktopConfigSaving] = useState(false);
+  const [desktopConfigError, setDesktopConfigError] = useState<string | null>(null);
+  const [desktopConfigDraft, setDesktopConfigDraft] = useState<Pick<DesktopConfig, 'profile' | 'dwsBin' | 'timeoutSec'> & {
+    configFile: string;
+  }>({ profile: '', dwsBin: 'dws', timeoutSec: 45, configFile: '' });
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [splitter, setSplitter] = useState<SplitterRatio>(DEFAULT_SPLITTER);
@@ -69,6 +76,53 @@ export default function App() {
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{ axis: 'v' | 'h'; pointerId: number } | null>(null);
   const preferredDateRef = useRef<string | null | undefined>(undefined);
+
+  const openDesktopConfig = useCallback(async () => {
+    if (!window.dailyWorkDesktop) return;
+    setDesktopConfigOpen(true);
+    setDesktopConfigError(null);
+    try {
+      const result = await window.dailyWorkDesktop.getConfig();
+      if (!result.ok || !result.config) {
+        setDesktopConfigError(result.error || '读取桌面配置失败');
+        return;
+      }
+      setDesktopConfigDraft(result.config);
+    } catch (reason) {
+      setDesktopConfigError(errorMessage(reason));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!window.dailyWorkDesktop) return;
+    window.dailyWorkDesktop.onOpenConfig(() => void openDesktopConfig());
+  }, [openDesktopConfig]);
+
+  const saveDesktopConfig = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!window.dailyWorkDesktop || desktopConfigSaving) return;
+    setDesktopConfigSaving(true);
+    setDesktopConfigError(null);
+    try {
+      const result = await window.dailyWorkDesktop.saveConfig({
+        profile: desktopConfigDraft.profile.trim(),
+        dwsBin: desktopConfigDraft.dwsBin.trim() || 'dws',
+        timeoutSec: Number(desktopConfigDraft.timeoutSec),
+      });
+      if (!result.ok || !result.config) {
+        setDesktopConfigError(result.error || '保存桌面配置失败');
+        return;
+      }
+      setDesktopConfigDraft(result.config);
+      setDesktopConfigOpen(false);
+      setError(null);
+      setSyncNotice('桌面配置已保存并立即生效。');
+    } catch (reason) {
+      setDesktopConfigError(errorMessage(reason));
+    } finally {
+      setDesktopConfigSaving(false);
+    }
+  };
 
   const loadTasks = useCallback(async () => {
     setLoadingTasks(true);
@@ -351,7 +405,12 @@ export default function App() {
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
       setSyncNotice(`已导出 ${filename}。`);
     } catch (reason) {
-      setError(`导出失败：${errorMessage(reason)}`);
+      if (reason instanceof ApiError && reason.code === 'IDENTITY_NOT_CONFIGURED') {
+        setError('导出失败：请先在桌面配置中填写钉钉身份 DWQ_PROFILE。');
+        await openDesktopConfig();
+      } else {
+        setError(`导出失败：${errorMessage(reason)}`);
+      }
     } finally {
       setSyncTransferBusy(null);
     }
@@ -378,7 +437,12 @@ export default function App() {
         plan.mode === 'seed' ? '已导入 .dw 文件作为初始数据' : '已完成交替同步导入',
       );
     } catch (reason) {
-      setError(`导入失败：${errorMessage(reason)}`);
+      if (reason instanceof ApiError && reason.code === 'IDENTITY_NOT_CONFIGURED') {
+        setError('导入失败：请先在桌面配置中填写钉钉身份 DWQ_PROFILE。');
+        await openDesktopConfig();
+      } else {
+        setError(`导入失败：${errorMessage(reason)}`);
+      }
     } finally {
       setSyncTransferBusy((current) => current === 'inspect' ? null : current);
     }
@@ -509,6 +573,17 @@ export default function App() {
           >
             {syncTransferBusy === 'inspect' ? '校验中…' : syncTransferBusy === 'apply' ? '导入中…' : '导入数据'}
           </TooltipButton>
+          {window.dailyWorkDesktop && (
+            <TooltipButton
+              className="data-button config-button"
+              tip={'桌面配置；\n设置钉钉身份与 dws 路径'}
+              placement="bottom"
+              anchorClassName="tooltip-align-right"
+              onClick={() => void openDesktopConfig()}
+            >
+              配置
+            </TooltipButton>
+          )}
           <input
             ref={importInputRef}
             className="sync-file-input"
@@ -619,6 +694,83 @@ export default function App() {
           />
         </div>
       </main>
+      {desktopConfigOpen && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !desktopConfigSaving) setDesktopConfigOpen(false);
+          }}
+        >
+          <section
+            className="config-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="desktop-config-title"
+          >
+            <p className="eyebrow">桌面设置</p>
+            <h2 id="desktop-config-title">连接配置</h2>
+            <form className="desktop-config-form" onSubmit={(event) => void saveDesktopConfig(event)}>
+              <label>
+                <span>钉钉身份（DWQ_PROFILE）</span>
+                <input
+                  autoFocus
+                  value={desktopConfigDraft.profile}
+                  placeholder="corpId:userId"
+                  disabled={desktopConfigSaving}
+                  onChange={(event) => setDesktopConfigDraft((current) => ({
+                    ...current, profile: event.target.value,
+                  }))}
+                />
+              </label>
+              <p className="config-help">
+                可由命令 <code>dws profile list</code> 获取。未配置时无法导出或导入 .dw；导入还要求两台电脑的钉钉身份一致。
+              </p>
+              <label>
+                <span>dws 可执行文件（DWQ_DWS_BIN）</span>
+                <input
+                  value={desktopConfigDraft.dwsBin}
+                  placeholder="dws"
+                  disabled={desktopConfigSaving}
+                  onChange={(event) => setDesktopConfigDraft((current) => ({
+                    ...current, dwsBin: event.target.value,
+                  }))}
+                />
+              </label>
+              <label>
+                <span>dws 超时（秒）</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={600}
+                  value={desktopConfigDraft.timeoutSec}
+                  disabled={desktopConfigSaving}
+                  onChange={(event) => setDesktopConfigDraft((current) => ({
+                    ...current, timeoutSec: Number(event.target.value),
+                  }))}
+                />
+              </label>
+              <p className="config-file-path">
+                <span>配置文件</span>
+                <code>{desktopConfigDraft.configFile}</code>
+              </p>
+              {desktopConfigError && <p className="config-error" role="alert">{desktopConfigError}</p>}
+              <div className="config-dialog-actions">
+                <button type="submit" className="mini-action primary" disabled={desktopConfigSaving}>
+                  {desktopConfigSaving ? '保存中…' : '保存配置'}
+                </button>
+                <button
+                  type="button"
+                  className="mini-action"
+                  disabled={desktopConfigSaving}
+                  onClick={() => setDesktopConfigOpen(false)}
+                >
+                  取消
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
       {pendingImport && (
         <div
           className="modal-backdrop"

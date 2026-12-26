@@ -51,6 +51,7 @@ function scheduleHandoffClose(target: Window): void {
 }
 
 export function prepareExternalWindow(): Window | null {
+  if (window.dailyWorkDesktop) return null;
   try {
     const target = window.open('about:blank', HANDOFF_WINDOW_NAME, HANDOFF_FEATURES);
     if (!target) return null;
@@ -79,4 +80,15 @@ export function navigateExternalWindow(openMessageId: string, target: Window | n
   } catch {
     return false;
   }
+}
+
+export async function openHandoff(openMessageId: string, target: Window | null = null): Promise<boolean> {
+  if (window.dailyWorkDesktop && typeof window.dailyWorkDesktop.openMessage === 'function') {
+    try {
+      return await window.dailyWorkDesktop.openMessage(openMessageId);
+    } catch {
+      return false;
+    }
+  }
+  return navigateExternalWindow(openMessageId, target);
 }

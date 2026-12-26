@@ -10,25 +10,28 @@
 - 任务状态机、工作日引用、投入时段、正文清洗定位词、多消息关联、全局排序的任务标签。
 - 定位词复制、原群回跳、剪贴板失败降级与交接窗口自动关闭。
 - `.dw` 压缩包导出/导入，支持两台电脑交替同步与并行修改覆盖确认。
+- Windows 目录形态桌面应用：便携复制即用、系统托盘、关闭隐藏与用户目录数据。
 
 完整需求与设计说明见 [docs/需求设计文档.md](docs/需求设计文档.md)。
 
 ## 架构
 
 ```text
-浏览器 / Chrome App 窗口
-        │ 同源 HTTP（127.0.0.1）
+Windows 目录便携版
+  Electron + BrowserWindow + Tray
+        │ 内置随机回环端口
         ▼
 Node.js + Express 本机服务
   ├─ API、静态托管 web/dist
   ├─ SQLite（better-sqlite3，回退 node:sqlite）
-  ├─ 媒体快照 data/media
+  ├─ 用户目录 data/media
   └─ 异步调用本机 dws CLI
 ```
 
 - 后端：Node.js ≥ 22.5、Express 5。
 - 数据库：默认 `better-sqlite3`；原生模块不可用时回退 `node:sqlite`。
 - 前端：React 19、TypeScript、Vite。
+- 桌面壳：Electron；Windows 目录形态交付，无需安装器或单文件封装。
 - 外部平台：本机 `dws` CLI，应用自身不读取或保存钉钉 token。
 - 服务只监听回环地址，当前不提供公网或多用户访问。
 
@@ -42,10 +45,12 @@ daily-work/
 │  ├─ src/              三面板界面、API 客户端、交互测试
 │  └─ e2e/              Playwright Core 浏览器端到端测试
 ├─ scripts/             冒烟、备份、恢复、采集探针
+├─ desktop/             Electron 主进程、preload、图标与托盘逻辑
 ├─ test/                后端 node:test 测试
 ├─ docs/                需求设计文档与历史验证记录
 ├─ data/                本机数据库与媒体（不提交 Git）
 ├─ backups/             本机备份（不提交 Git）
+├─ release-desktop/     构建输出目录（不提交 Git）
 └─ .env.example         配置模板
 ```
 
@@ -123,6 +128,52 @@ npm run web:dev
 ```
 
 访问 `http://127.0.0.1:5173/`。Vite 会把 `/api`、`/go`、`/healthz` 代理到 `127.0.0.1:8787`。
+
+### Windows 目录便携版
+
+```powershell
+# 安装开发依赖；若 Electron 二进制未随 npm install 下载
+npm install
+node node_modules/electron/install.js
+
+# 开发模式启动桌面应用
+npm run desktop:dev
+
+# 构建仅目录形态的桌面应用
+npm run desktop:build
+```
+
+构建产物位于 `release-desktop/daily-work-win-x64/`，直接复制整个目录到任意位置，运行其中的 `daily-work.exe` 即可，无需安装。程序文件变化不影响用户数据，数据固定在：
+
+```text
+%LOCALAPPDATA%\daily-work\
+├─ data\worklog.db
+├─ data\media\
+├─ backups\
+├─ config.env
+├─ window-state.json
+├─ logs\
+└─ electron\
+```
+
+- 用户目录解析顺序：显式 `DWQ_USER_DIR` 最优先；否则使用 `%LOCALAPPDATA%\daily-work`。只有 `LOCALAPPDATA` 未设置时才回退到 `USERPROFILE\AppData\Local` 或用户主目录。
+- 窗口正常位置、尺寸和最大化状态保存在 `window-state.json`。支持副屏坐标记忆；重启时若原显示器不存在，会把窗口收回到最近显示器的可见范围内。
+- 应用使用单实例锁；重复启动会显示已有窗口。
+- 点击主窗口关闭按钮只隐藏到系统托盘，后台服务继续运行。
+- 点击或双击托盘图标可恢复主窗口；托盘菜单提供“显示主窗口”“隐藏到托盘”“退出”。
+- 顶部“配置”按钮和托盘“配置…”菜单均可打开连接配置，填写钉钉身份、`dws` 可执行文件与超时时间；保存后立即生效，无需重启。
+- 初次空数据目录若未配置 `DWQ_PROFILE`，直接导入或导出 `.dw` 会自动打开配置窗口并提示补充身份。
+- 只有选择“退出”才关闭本机服务、SQLite 和 Electron 进程。
+- 桌面版回跳通过 preload IPC 从本机服务换取短时效入群链接，再用系统默认方式打开，不在桌面窗口中加载远程页面。
+- `config.env` 保存 `DWQ_PROFILE`、`DWQ_DWS_BIN`、`DWQ_TIMEOUT` 等设置；不包含钉钉 token。桌面配置窗口会保留文件中的注释和未知配置项。
+
+从旧的仓库式数据目录迁移：
+
+```powershell
+npm run desktop:migrate -- --from D:\path\to\old\daily-work
+```
+
+迁移会复制数据库、媒体、备份和必要配置到 `%LOCALAPPDATA%\daily-work`，旧目录保持不变；目标已有数据时需显式加 `--force`。
 
 ## 使用说明
 
@@ -278,24 +329,28 @@ npm run web:build
 
 # 真实浏览器端到端（使用本机 Chrome/Edge 与 dws 桩）
 npm run web:e2e
+
+# 真实 Electron 目录版端到端（空用户目录配置入口与 .dw 导出）
+npm run desktop:e2e
 ```
 
 当前基线：
 
-- 后端测试：89 项。
-- 前端交互与定时器测试：19 项。
-- 冒烟测试：15 项。
-- 真实 Chrome 端到端流程通过。
+- 后端测试：110 项。
+- 前端交互与定时器测试：32 项。
+- Electron 开发模式与目录便携构建的关闭隐藏、托盘恢复、干净退出冒烟通过。
+- 空用户目录首次启动可打开配置窗口，保存后立即生效，`.dw` 导出与导入不再因缺少钉钉身份失败。
+- 真实 Chrome 端到端与 `.dw` 导出/覆盖导入流程通过。
 - 真实收藏同步、媒体下载、取消收藏、`/go` 与交接窗口自动关闭已在目标机器验证。
 
 ## 遗留事项与当前限制
 
-### 无感钉钉回跳 / 桌面壳
+### 钉钉回跳与桌面运行
 
-- 当前纯 Web 方案通过独立交接窗口拉起钉钉，并在约 6 秒后自动关闭；首次仍可能出现浏览器外部协议确认框。
-- 隐藏 iframe 不可行：真实钉钉中转页返回 `X-Frame-Options: ALLOW-FROM https://*.dingtalk.com`，且隐藏子框架通常无法触发外部协议。
-- 后续如要求彻底消除交接窗口，可验证桌面壳方案：隐藏顶层窗口加载 `/go/:messageId`，拦截 `dingtalk://` 导航并由系统 `shell.openExternal` 拉起钉钉，然后销毁隐藏窗口。
-- Electron 行为较可控，适合先做最小原型；Tauri 需先验证 Windows WebView2 的协议拦截能力。
+- Windows 桌面版只交付可复制目录，不生成安装器或单文件便携封装。
+- 桌面版通过主进程请求 `/go/:messageId` 后交给系统默认浏览器/钉钉客户端打开，不在应用窗口内加载远程页面。
+- 浏览器开发模式仍通过独立交接窗口并在约 6 秒后自动关闭。
+- 当前桌面版不包含自动更新和开机自启动。
 
 ### 其他限制
 

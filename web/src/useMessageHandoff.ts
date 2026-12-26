@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { copyText, navigateExternalWindow, prepareExternalWindow } from './clipboard';
+import { copyText, openHandoff, prepareExternalWindow } from './clipboard';
 
 export interface HandoffTarget {
   openMessageId: string;
@@ -24,7 +24,7 @@ export function useMessageHandoff(resetKey?: string | null) {
   const handoffMessage = useCallback(async (message: HandoffTarget) => {
     const keyword = message.keyword?.trim() || '';
     if (!keyword) {
-      const opened = navigateExternalWindow(message.openMessageId);
+      const opened = await openHandoff(message.openMessageId);
       setManualKeyword(null);
       setHandoffHintMessageId(message.openMessageId);
       setHandoffHint(opened
@@ -42,7 +42,7 @@ export function useMessageHandoff(resetKey?: string | null) {
       return;
     }
     setManualKeyword(null);
-    const opened = navigateExternalWindow(message.openMessageId, handoffWindow);
+    const opened = await openHandoff(message.openMessageId, handoffWindow);
     setHandoffHintMessageId(message.openMessageId);
     setHandoffHint(opened
       ? '定位词已复制，\n已在新窗口打开原群入口；\n交接窗口会自动关闭，\n原应用页面保持不变。'

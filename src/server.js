@@ -332,23 +332,40 @@ if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
 // 无凭据读取类端点统一 JSON 错误，不泄漏堆栈（§11.5）
 app.use((e, req, res, next) => (e ? err(res, e) : next()));
 
-function start() {
+function start({ port = cfg.port, installSignalHandlers = true } = {}) {
   dbm.migrate();
   const backfill = require('./backfill').runOnce();   // 裸串时间一次性回填（§12.4.4-3）
   const keywordBackfill = require('./backfill').runKeywordOnce();
   const enrollBackfill = require('./backfill').runEnrollOpenTasksOnce();
-  const server = app.listen(cfg.port, cfg.host, () => {
+  const server = app.listen(port, cfg.host, () => {
+    const actualPort = server.address() && typeof server.address() === 'object' ? server.address().port : port;
     const bf = backfill.skipped ? '' : `  msg_time 回填 ${backfill.changed}/${backfill.scanned} 行`;
     const kf = keywordBackfill.skipped ? '' : `  keyword 回填 ${keywordBackfill.changed}/${keywordBackfill.scanned} 行`;
     const ef = enrollBackfill.skipped ? '' : `  处理中任务补入今天 ${enrollBackfill.inserted}/${enrollBackfill.scanned} 行`;
-    process.stdout.write(`daily-work listening on http://${cfg.host}:${cfg.port}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}${kf}${ef}\n`);
+    process.stdout.write(`daily-work listening on http://${cfg.host}:${actualPort}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}${kf}${ef}\n`);
   });
   const shutdown = () => server.close(() => { dbm.close(); process.exit(0); });
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  if (installSignalHandlers) {
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+  }
   return server;
+}
+
+function close(server) {
+  return new Promise((resolve) => {
+    if (!server || !server.listening) {
+      dbm.close();
+      resolve();
+      return;
+    }
+    server.close(() => {
+      dbm.close();
+      resolve();
+    });
+  });
 }
 
 if (require.main === module) start();
 
-module.exports = { app, start };
+module.exports = { app, start, close };

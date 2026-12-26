@@ -72,6 +72,7 @@ interface MockState {
   detail: TaskDetail;
   prefs: Record<string, unknown>;
   syncPlan?: SyncImportPlan;
+  identityMissing?: boolean;
   calls: Array<{ url: string; method: string; headers: Headers; body: unknown }>;
 }
 
@@ -328,6 +329,9 @@ function installFetch(state: MockState) {
       return reply({ ingest: { read: 1, incomplete: false }, queueCount: state.board.queueCount });
     }
     if (pathname === '/api/sync/import/inspect' && method === 'POST') {
+      if (state.identityMissing) {
+        return reply({ error: 'IDENTITY_NOT_CONFIGURED', hint: '未配置钉钉身份 DWQ_PROFILE，不能导出或导入 .dw' }, 409);
+      }
       const plan = state.syncPlan ?? {
         mode: 'seed',
         localRevision: '0'.repeat(64),
@@ -1338,5 +1342,54 @@ describe('M2 三面板交互', () => {
       call.method === 'POST' && call.url === '/api/sync/import/apply?overwrite=1'
     ))).toBe(true));
     expect(await screen.findByRole('status')).toHaveTextContent('已自动备份本机原数据');
+  });
+
+  it('桌面初始未配置身份时导入自动打开配置入口并保存生效', async () => {
+    const originalDesktop = window.dailyWorkDesktop;
+    state.identityMissing = true;
+    let storedConfig = {
+      profile: '',
+      dwsBin: 'dws',
+      timeoutSec: 45,
+      configFile: 'D:\\portable-user\\config.env',
+    };
+    const saveConfig = vi.fn(async (payload: Pick<typeof storedConfig, 'profile' | 'dwsBin' | 'timeoutSec'>) => {
+      storedConfig = { ...payload, configFile: storedConfig.configFile };
+      state.identityMissing = false;
+      return { ok: true, config: storedConfig };
+    });
+    window.dailyWorkDesktop = {
+      isDesktop: true,
+      openMessage: vi.fn().mockResolvedValue(true),
+      getConfig: vi.fn(async () => ({ ok: true, config: storedConfig })),
+      saveConfig,
+      onOpenConfig: vi.fn(),
+    };
+    const user = userEvent.setup();
+    try {
+      render(<App />);
+      await screen.findByText('任务一');
+      const file = new File([new Uint8Array([0x50, 0x4b])], 'fresh.dw', { type: 'application/zip' });
+      await user.upload(screen.getByLabelText('选择 .dw 文件'), file);
+      const dialog = await screen.findByRole('dialog', { name: '连接配置' });
+      expect(screen.getByRole('alert')).toHaveTextContent('请先在桌面配置中填写钉钉身份 DWQ_PROFILE');
+      await user.type(within(dialog).getByLabelText('钉钉身份（DWQ_PROFILE）'), 'corp-user:member-user');
+      const timeout = within(dialog).getByLabelText('dws 超时（秒）');
+      await user.clear(timeout);
+      await user.type(timeout, '30');
+      await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
+      await waitFor(() => expect(saveConfig).toHaveBeenCalledWith({
+        profile: 'corp-user:member-user',
+        dwsBin: 'dws',
+        timeoutSec: 30,
+      }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '连接配置' })).not.toBeInTheDocument());
+      expect(await screen.findByRole('status')).toHaveTextContent('桌面配置已保存并立即生效');
+      await user.upload(screen.getByLabelText('选择 .dw 文件'), file);
+      await waitFor(() => expect(state.calls.some((call) => call.url === '/api/sync/import/apply')).toBe(true));
+    } finally {
+      if (originalDesktop) window.dailyWorkDesktop = originalDesktop;
+      else delete window.dailyWorkDesktop;
+    }
   });
 });

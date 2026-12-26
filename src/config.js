@@ -19,6 +19,7 @@ function loadDotEnv(file) {
   }
 }
 
+if (process.env.DWQ_CONFIG_FILE) loadDotEnv(path.resolve(process.env.DWQ_CONFIG_FILE));
 loadDotEnv(path.join(__dirname, '..', '.env'));
 
 const HOST = (process.env.HOST || '127.0.0.1').trim().toLowerCase().replace(/^\[(.*)\]$/, '$1');

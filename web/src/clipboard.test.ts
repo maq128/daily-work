@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cancelHandoffClose, HANDOFF_CLOSE_MS, navigateExternalWindow } from './clipboard';
+import { cancelHandoffClose, HANDOFF_CLOSE_MS, navigateExternalWindow, openHandoff, prepareExternalWindow } from './clipboard';
 
 describe('钉钉交接窗口', () => {
   afterEach(() => {
@@ -29,5 +29,25 @@ describe('钉钉交接窗口', () => {
     vi.advanceTimersByTime(1);
     expect(fakePopup.close).toHaveBeenCalledTimes(1);
     expect(fakePopup.closed).toBe(true);
+  });
+
+  it('桌面环境通过桥接打开原群，不创建浏览器弹窗', async () => {
+    const openMessage = vi.fn().mockResolvedValue(true);
+    window.dailyWorkDesktop = {
+      isDesktop: true,
+      openMessage,
+      getConfig: vi.fn(),
+      saveConfig: vi.fn(),
+      onOpenConfig: vi.fn(),
+    };
+    const openSpy = vi.spyOn(window, 'open');
+    try {
+      expect(prepareExternalWindow()).toBeNull();
+      expect(await openHandoff('msg-desktop==')).toBe(true);
+      expect(openMessage).toHaveBeenCalledWith('msg-desktop==');
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      delete window.dailyWorkDesktop;
+    }
   });
 });

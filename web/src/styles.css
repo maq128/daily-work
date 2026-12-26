@@ -125,7 +125,7 @@ button {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
 }
 
 .sync-button {
@@ -173,6 +173,11 @@ button {
 .data-button:disabled {
   opacity: 0.55;
   cursor: default;
+}
+
+.config-button {
+  padding-right: 9px;
+  padding-left: 9px;
 }
 
 .sync-file-input {
@@ -355,6 +360,92 @@ button {
 
 .sync-import-dialog > p:not(.eyebrow) + p:not(.eyebrow) {
   margin-top: 10px;
+}
+
+.config-dialog {
+  width: min(520px, 100%);
+  padding: 20px;
+  border: 1px solid #bfd5df;
+  border-top: 4px solid #2f8feb;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 18px 50px rgba(28, 34, 43, 0.28);
+}
+
+.config-dialog h2 {
+  margin: 0 0 14px;
+  color: #214f73;
+  font-size: 19px;
+}
+
+.desktop-config-form {
+  display: grid;
+  gap: 11px;
+}
+
+.desktop-config-form label {
+  display: grid;
+  gap: 5px;
+  color: #526675;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.desktop-config-form input {
+  width: 100%;
+  border: 1px solid #cfdae2;
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: #fbfdfe;
+  color: #263340;
+  font-size: 12px;
+  outline: none;
+}
+
+.desktop-config-form input:focus {
+  border-color: #4a9ef1;
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(47, 143, 235, 0.12);
+}
+
+.config-help,
+.config-error {
+  margin: -4px 0 0;
+  font-size: 10px;
+  line-height: 1.55;
+}
+
+.config-help {
+  color: #718391;
+}
+
+.config-help code {
+  color: #315d7e;
+}
+
+.config-error {
+  color: #a13e3e;
+}
+
+.config-file-path {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  color: #73838f;
+  font-size: 9px;
+}
+
+.config-file-path code {
+  overflow-wrap: anywhere;
+  color: #465967;
+  font-family: "Cascadia Mono", Consolas, monospace;
+}
+
+.config-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  margin-top: 4px;
 }
 
 .danger-confirm-field {
