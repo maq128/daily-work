@@ -1,13 +1,32 @@
 export interface DesktopConfig {
   profile: string;
-  dwsBin: string;
   timeoutSec: number;
   configFile: string;
+}
+
+export type DesktopAction = 'export' | 'import' | 'config';
+
+export interface DesktopDwsStatus {
+  status: 'ready' | 'installing' | 'error';
+  source: 'system' | 'managed';
+  location: string;
+  version: string | null;
+  error: string | null;
 }
 
 export interface DesktopConfigResult {
   ok: boolean;
   config?: DesktopConfig;
+  dws?: DesktopDwsStatus;
+  error?: string;
+}
+
+export interface DesktopFileResult {
+  ok: boolean;
+  canceled?: boolean;
+  fileName?: string;
+  filePath?: string;
+  data?: Uint8Array;
   error?: string;
 }
 
@@ -17,8 +36,12 @@ declare global {
       isDesktop: boolean;
       openMessage: (openMessageId: string) => Promise<boolean>;
       getConfig: () => Promise<DesktopConfigResult>;
-      saveConfig: (config: Pick<DesktopConfig, 'profile' | 'dwsBin' | 'timeoutSec'>) => Promise<DesktopConfigResult>;
-      onOpenConfig: (callback: () => void) => void;
+      saveConfig: (config: Pick<DesktopConfig, 'profile' | 'timeoutSec'>) => Promise<DesktopConfigResult>;
+      retryDwsInstall: () => Promise<DesktopConfigResult>;
+      pickDwFile: () => Promise<DesktopFileResult>;
+      saveDwFile: (fileName: string, data: Uint8Array) => Promise<DesktopFileResult>;
+      onAction: (callback: (action: DesktopAction) => void) => void;
+      onDwsStatus: (callback: (status: DesktopDwsStatus) => void) => void;
     };
   }
 }

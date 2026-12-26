@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { cancelHandoffClose } from './clipboard';
+import type { DesktopAction, DesktopConfig, DesktopDwsStatus } from './desktop';
 import type { BoardResponse, SyncImportPlan, TaskDetail, TaskSummary, WorkdayGroup } from './types';
 
 const TODAY = '2026-12-22';
@@ -328,6 +329,14 @@ function installFetch(state: MockState) {
     if (pathname === '/api/queue/refresh' && method === 'POST') {
       return reply({ ingest: { read: 1, incomplete: false }, queueCount: state.board.queueCount });
     }
+    if (pathname === '/api/sync/export' && method === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-disposition': 'attachment; filename="tray-export.dw"' }),
+        blob: async () => new Blob([new Uint8Array([0x50, 0x4b])]),
+      } as Response;
+    }
     if (pathname === '/api/sync/import/inspect' && method === 'POST') {
       if (state.identityMissing) {
         return reply({ error: 'IDENTITY_NOT_CONFIGURED', hint: '未配置钉钉身份 DWQ_PROFILE，不能导出或导入 .dw' }, 409);
@@ -396,9 +405,60 @@ function mockTagChipRects(editor: HTMLElement) {
   }
 }
 
+let restoreDesktopBridge: (() => void) | null = null;
+
+function installDesktopBridge(overrides: Partial<NonNullable<Window['dailyWorkDesktop']>> = {}) {
+  const original = window.dailyWorkDesktop;
+  let actionHandler: (action: DesktopAction) => void = () => {};
+  let statusHandler: (status: DesktopDwsStatus) => void = () => {};
+  const config: DesktopConfig = {
+    profile: 'desktop-corp:desktop-user',
+    timeoutSec: 45,
+    configFile: 'C:\\Users\\demo\\AppData\\Local\\daily-work\\config.env',
+  };
+  const dws: DesktopDwsStatus = {
+    status: 'ready',
+    source: 'system',
+    location: 'C:\\tools\\dws.cmd',
+    version: null,
+    error: null,
+  };
+  const bridge: NonNullable<Window['dailyWorkDesktop']> = {
+    isDesktop: true,
+    openMessage: vi.fn(async () => true),
+    getConfig: vi.fn(async () => ({ ok: true, config, dws })),
+    saveConfig: vi.fn(async (next) => ({ ok: true, config: { ...config, ...next }, dws })),
+    retryDwsInstall: vi.fn(async () => ({ ok: true, dws })),
+    pickDwFile: vi.fn(async () => ({ ok: false, canceled: true })),
+    saveDwFile: vi.fn(async () => ({ ok: true, fileName: 'tray-export.dw' })),
+    onAction: (callback) => { actionHandler = callback; },
+    onDwsStatus: (callback) => { statusHandler = callback; },
+    ...overrides,
+  };
+  window.dailyWorkDesktop = bridge;
+  restoreDesktopBridge = () => {
+    if (original) window.dailyWorkDesktop = original;
+    else delete window.dailyWorkDesktop;
+  };
+  return {
+    bridge,
+    emitAction: async (action: DesktopAction) => {
+      await act(async () => { actionHandler(action); });
+    },
+    emitDwsStatus: async (status: DesktopDwsStatus) => {
+      await act(async () => { statusHandler(status); });
+    },
+  };
+}
+
 beforeEach(() => {
   state = makeState();
   installFetch(state);
+});
+
+afterEach(() => {
+  restoreDesktopBridge?.();
+  restoreDesktopBridge = null;
 });
 
 describe('M2 三面板交互', () => {
@@ -886,6 +946,9 @@ describe('M2 三面板交互', () => {
     const topbar = screen.getByRole('banner');
     expect(within(topbar).queryByRole('button', { name: /刷新/ })).not.toBeInTheDocument();
     expect(within(topbar).queryByText(/待归类/)).not.toBeInTheDocument();
+    expect(within(topbar).queryByRole('button', { name: /导出/ })).not.toBeInTheDocument();
+    expect(within(topbar).queryByRole('button', { name: /导入/ })).not.toBeInTheDocument();
+    expect(within(topbar).queryByRole('button', { name: '配置' })).not.toBeInTheDocument();
     const syncButton = within(topbar).getByRole('button', { name: '同步钉钉收藏' });
     const newTaskButton = within(topbar).getByRole('button', { name: '新建任务' });
     expect(newTaskButton.compareDocumentPosition(syncButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1276,7 +1339,7 @@ describe('M2 三面板交互', () => {
       .toEqual(['标签三', '标签一']);
   });
 
-  it('正常导入 .dw 文件并刷新界面', async () => {
+  it('托盘导入 .dw 文件并刷新界面', async () => {
     const revision = 'b'.repeat(64);
     state.syncPlan = {
       mode: 'fast-forward',
@@ -1293,14 +1356,19 @@ describe('M2 三面板交互', () => {
         mediaCount: 0,
       },
     };
-    const user = userEvent.setup();
+    const pickDwFile = vi.fn(async () => ({
+      ok: true,
+      fileName: 'peer.dw',
+      data: new Uint8Array([0x50, 0x4b]),
+    }));
+    const { emitAction } = installDesktopBridge({ pickDwFile });
     render(<App />);
     await screen.findByText('任务一');
-    const file = new File([new Uint8Array([0x50, 0x4b])], 'peer.dw', { type: 'application/zip' });
-    await user.upload(screen.getByLabelText('选择 .dw 文件'), file);
+    await emitAction('import');
     await waitFor(() => expect(state.calls.some((call) => (
       call.method === 'POST' && call.url === '/api/sync/import/apply'
     ))).toBe(true));
+    expect(pickDwFile).toHaveBeenCalledTimes(1);
     const inspect = state.calls.find((call) => call.url === '/api/sync/import/inspect');
     const apply = state.calls.find((call) => call.url === '/api/sync/import/apply');
     expect(inspect?.headers.get('x-dwq-request')).toBe('1');
@@ -1328,11 +1396,17 @@ describe('M2 三面板交互', () => {
         mediaCount: 1,
       },
     };
+    const { emitAction } = installDesktopBridge({
+      pickDwFile: vi.fn(async () => ({
+        ok: true,
+        fileName: 'parallel.dw',
+        data: new Uint8Array([0x50, 0x4b]),
+      })),
+    });
     const user = userEvent.setup();
     render(<App />);
     await screen.findByText('任务一');
-    const input = screen.getByLabelText('选择 .dw 文件');
-    await user.upload(input, new File([new Uint8Array([0x50, 0x4b])], 'parallel.dw'));
+    await emitAction('import');
     const dialog = await screen.findByRole('dialog', { name: '覆盖本机同步数据？' });
     expect(within(dialog).getByText('parallel.dw', { selector: 'strong' })).toBeInTheDocument();
     expect(within(dialog).getByText(/待归类队列、忽略名单、运行日志和钉钉身份会保留/)).toBeInTheDocument();
@@ -1344,52 +1418,99 @@ describe('M2 三面板交互', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('已自动备份本机原数据');
   });
 
-  it('桌面初始未配置身份时导入自动打开配置入口并保存生效', async () => {
-    const originalDesktop = window.dailyWorkDesktop;
+  it('托盘导出同步数据并调用桌面保存', async () => {
+    const saveDwFile = vi.fn(async (_fileName: string, _data: Uint8Array) => ({ ok: true, fileName: 'tray-export.dw' }));
+    const { emitAction } = installDesktopBridge({ saveDwFile });
+    render(<App />);
+    await screen.findByText('任务一');
+    await emitAction('export');
+    await waitFor(() => expect(saveDwFile).toHaveBeenCalledTimes(1));
+    expect(saveDwFile.mock.calls[0][0]).toBe('tray-export.dw');
+    expect(Array.from(saveDwFile.mock.calls[0][1] as Uint8Array)).toEqual([0x50, 0x4b]);
+    expect(await screen.findByRole('status')).toHaveTextContent('已导出 tray-export.dw');
+  });
+
+  it('配置窗口显示 dws 安装位置、失败原因并可重试安装', async () => {
+    const failed: DesktopDwsStatus = {
+      status: 'error',
+      source: 'managed',
+      location: 'C:\\Users\\demo\\AppData\\Local\\daily-work\\tools\\dws\\dws.exe',
+      version: null,
+      error: '下载 dws 失败：网络中断',
+    };
+    const retryDwsInstall = vi.fn(async () => ({
+      ok: true,
+      dws: { ...failed, status: 'installing' as const, error: null },
+    }));
+    const { emitAction, emitDwsStatus } = installDesktopBridge({
+      getConfig: vi.fn(async () => ({ ok: true, config: { profile: '', timeoutSec: 45, configFile: 'config.env' }, dws: failed })),
+      retryDwsInstall,
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByText('任务一');
+    await emitAction('config');
+    const dialog = await screen.findByRole('dialog', { name: '连接配置' });
+    expect(within(dialog).getByText('C:\\Users\\demo\\AppData\\Local\\daily-work\\tools\\dws\\dws.exe')).toBeInTheDocument();
+    expect(within(dialog).getByText('自动安装失败')).toBeInTheDocument();
+    expect(within(dialog).getByText('下载 dws 失败：网络中断')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '重试安装' }));
+    await waitFor(() => expect(retryDwsInstall).toHaveBeenCalledTimes(1));
+    expect(await within(dialog).findByText('正在自动安装…')).toBeInTheDocument();
+    await emitDwsStatus({ ...failed, status: 'ready', version: '1.0.74', error: null });
+    expect(await within(dialog).findByText('已就绪 · 应用自动安装')).toBeInTheDocument();
+  });
+
+  it('桌面托盘导入缺少身份时打开配置并显示 dws 安装位置', async () => {
     state.identityMissing = true;
-    let storedConfig = {
+    let storedConfig: DesktopConfig = {
       profile: '',
-      dwsBin: 'dws',
       timeoutSec: 45,
       configFile: 'D:\\portable-user\\config.env',
     };
-    const saveConfig = vi.fn(async (payload: Pick<typeof storedConfig, 'profile' | 'dwsBin' | 'timeoutSec'>) => {
-      storedConfig = { ...payload, configFile: storedConfig.configFile };
-      state.identityMissing = false;
-      return { ok: true, config: storedConfig };
-    });
-    window.dailyWorkDesktop = {
-      isDesktop: true,
-      openMessage: vi.fn().mockResolvedValue(true),
-      getConfig: vi.fn(async () => ({ ok: true, config: storedConfig })),
-      saveConfig,
-      onOpenConfig: vi.fn(),
+    const dws: DesktopDwsStatus = {
+      status: 'ready',
+      source: 'managed',
+      location: 'D:\\portable-user\\tools\\dws\\dws.exe',
+      version: '1.2.3',
+      error: null,
     };
+    const getConfig = vi.fn(async () => ({ ok: true, config: storedConfig, dws }));
+    const saveConfig = vi.fn(async (payload: Pick<DesktopConfig, 'profile' | 'timeoutSec'>) => {
+      storedConfig = { ...storedConfig, ...payload };
+      state.identityMissing = false;
+      return { ok: true, config: storedConfig, dws };
+    });
+    const { emitAction } = installDesktopBridge({
+      getConfig,
+      saveConfig,
+      pickDwFile: vi.fn(async () => ({
+        ok: true,
+        fileName: 'fresh.dw',
+        data: new Uint8Array([0x50, 0x4b]),
+      })),
+    });
     const user = userEvent.setup();
-    try {
-      render(<App />);
-      await screen.findByText('任务一');
-      const file = new File([new Uint8Array([0x50, 0x4b])], 'fresh.dw', { type: 'application/zip' });
-      await user.upload(screen.getByLabelText('选择 .dw 文件'), file);
-      const dialog = await screen.findByRole('dialog', { name: '连接配置' });
-      expect(screen.getByRole('alert')).toHaveTextContent('请先在桌面配置中填写钉钉身份 DWQ_PROFILE');
-      await user.type(within(dialog).getByLabelText('钉钉身份（DWQ_PROFILE）'), 'corp-user:member-user');
-      const timeout = within(dialog).getByLabelText('dws 超时（秒）');
-      await user.clear(timeout);
-      await user.type(timeout, '30');
-      await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
-      await waitFor(() => expect(saveConfig).toHaveBeenCalledWith({
-        profile: 'corp-user:member-user',
-        dwsBin: 'dws',
-        timeoutSec: 30,
-      }));
-      await waitFor(() => expect(screen.queryByRole('dialog', { name: '连接配置' })).not.toBeInTheDocument());
-      expect(await screen.findByRole('status')).toHaveTextContent('桌面配置已保存并立即生效');
-      await user.upload(screen.getByLabelText('选择 .dw 文件'), file);
-      await waitFor(() => expect(state.calls.some((call) => call.url === '/api/sync/import/apply')).toBe(true));
-    } finally {
-      if (originalDesktop) window.dailyWorkDesktop = originalDesktop;
-      else delete window.dailyWorkDesktop;
-    }
+    render(<App />);
+    await screen.findByText('任务一');
+    await emitAction('import');
+    const dialog = await screen.findByRole('dialog', { name: '连接配置' });
+    expect(screen.getByRole('alert')).toHaveTextContent('请先在桌面配置中填写钉钉身份 DWQ_PROFILE');
+    expect(await within(dialog).findByText('D:\\portable-user\\tools\\dws\\dws.exe')).toBeInTheDocument();
+    expect(within(dialog).getByText('已就绪 · 应用自动安装')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText(/DWQ_DWS_BIN/)).not.toBeInTheDocument();
+    await user.type(within(dialog).getByLabelText('钉钉身份（DWQ_PROFILE）'), 'corp-user:member-user');
+    const timeout = within(dialog).getByLabelText('dws 超时（秒）');
+    await user.clear(timeout);
+    await user.type(timeout, '30');
+    await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledWith({
+      profile: 'corp-user:member-user',
+      timeoutSec: 30,
+    }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '连接配置' })).not.toBeInTheDocument());
+    expect(await screen.findByRole('status')).toHaveTextContent('桌面配置已保存并立即生效');
+    await emitAction('import');
+    await waitFor(() => expect(state.calls.some((call) => call.url === '/api/sync/import/apply')).toBe(true));
   });
 });

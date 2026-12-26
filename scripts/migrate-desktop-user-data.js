@@ -51,7 +51,7 @@ try {
     copyContents(sourceBackups, path.join(targetRoot, 'backups'), true);
   }
   const oldEnv = parseEnv(path.join(sourceRoot, '.env'));
-  const keep = ['DWQ_PROFILE', 'DWQ_DWS_BIN', 'DWQ_TIMEOUT', 'DWQ_DRIVER', 'USER_TZ'];
+  const keep = ['DWQ_PROFILE', 'DWQ_TIMEOUT', 'DWQ_DRIVER', 'USER_TZ'];
   const lines = [
     '# 由旧目录迁移的桌面版配置',
     ...keep.filter((key) => oldEnv[key]).map((key) => `${key}=${oldEnv[key]}`),

@@ -152,45 +152,6 @@ button {
   cursor: default;
 }
 
-.data-button {
-  border: 1px solid #c5d1db;
-  border-radius: 9px;
-  padding: 7px 11px;
-  background: #fff;
-  color: #465a6c;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: 140ms ease;
-}
-
-.data-button:hover:not(:disabled) {
-  border-color: #91a9bc;
-  background: #f1f7fb;
-  color: #284b68;
-}
-
-.data-button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.config-button {
-  padding-right: 9px;
-  padding-left: 9px;
-}
-
-.sync-file-input {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  opacity: 0;
-  pointer-events: none;
-}
-
 .new-task-button {
   display: inline-flex;
   align-items: center;
@@ -425,6 +386,55 @@ button {
 
 .config-error {
   color: #a13e3e;
+}
+
+.config-dws-info {
+  display: grid;
+  gap: 5px;
+  padding: 10px 11px;
+  border: 1px solid #d5e1e9;
+  border-radius: 8px;
+  background: #f7fafc;
+  color: #526675;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.config-dws-info > code {
+  overflow-wrap: anywhere;
+  color: #263d50;
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.config-dws-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 27px;
+}
+
+.config-dws-status {
+  color: #557184;
+  font-weight: 600;
+}
+
+.config-dws-status.ready {
+  color: #23715e;
+}
+
+.config-dws-status.installing {
+  color: #8a5a13;
+}
+
+.config-dws-status.error {
+  color: #a13e3e;
+}
+
+.config-dws-info .config-error {
+  margin: 0;
 }
 
 .config-file-path {

@@ -38,7 +38,11 @@ describe('钉钉交接窗口', () => {
       openMessage,
       getConfig: vi.fn(),
       saveConfig: vi.fn(),
-      onOpenConfig: vi.fn(),
+      retryDwsInstall: vi.fn(),
+      pickDwFile: vi.fn(),
+      saveDwFile: vi.fn(),
+      onAction: vi.fn(),
+      onDwsStatus: vi.fn(),
     };
     const openSpy = vi.spyOn(window, 'open');
     try {

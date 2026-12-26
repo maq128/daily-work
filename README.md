@@ -32,7 +32,7 @@ Node.js + Express 本机服务
 - 数据库：默认 `better-sqlite3`；原生模块不可用时回退 `node:sqlite`。
 - 前端：React 19、TypeScript、Vite。
 - 桌面壳：Electron；Windows 目录形态交付，无需安装器或单文件封装。
-- 外部平台：本机 `dws` CLI，应用自身不读取或保存钉钉 token。
+- 外部平台：本机 `dws` CLI；Windows 桌面版优先使用系统安装，缺失时自动安装到用户目录，应用自身不读取或保存钉钉 token。
 - 服务只监听回环地址，当前不提供公网或多用户访问。
 
 ## 目录
@@ -57,7 +57,8 @@ daily-work/
 ## 环境要求
 
 - Node.js ≥ 22.5，当前验证版本 24.13。
-- `dws` CLI 已安装并登录，组织已开通「CLI 访问管理」。
+- Windows 桌面版无需预装 `dws`：优先使用系统 PATH 中的安装，未检测到时自动安装官方 Windows 版本到用户目录 `tools\dws`；使用前仍需执行 `dws auth login`（使用自动安装版本时执行 `%LOCALAPPDATA%\daily-work\tools\dws\dws.exe auth login`），组织已开通「CLI 访问管理」。
+- 源码或浏览器模式需自行安装并登录 `dws`。
 - 钉钉客户端已安装；仅回跳时需要。
 - 建议使用 Chrome 或 Edge 访问本机服务。
 
@@ -72,7 +73,7 @@ npm install
 # 前端依赖
 npm --prefix web install
 
-# dws（已安装可跳过）
+# dws（仅源码/浏览器模式需要手动安装；Windows 桌面版缺失时自动安装）
 npm install -g dingtalk-workspace-cli --registry=https://registry.npmmirror.com
 dws auth login
 dws profile list
@@ -91,11 +92,10 @@ Copy-Item .env.example .env
 | `DATA_DIR` | 数据目录，默认 `data` |
 | `USER_TZ` | 业务时区，例如 `Asia/Shanghai` |
 | `DWQ_PROFILE` | 本机 `dws` 的 `corpId:userId` |
-| `DWQ_DWS_BIN` | `dws` 可执行文件或 `.cmd` 路径 |
 | `DWQ_TIMEOUT` | 单次 `dws` 调用超时秒数，默认 `45` |
 | `DWQ_DRIVER` | `better-sqlite3`、`node` 或自动选择 |
 
-`.env`、`data/`、`backups/` 不入库。
+`.env`、`data/`、`backups/` 不入库。Windows 桌面版不使用 `DWQ_DWS_BIN` 手工配置，`dws` 路径和安装状态由应用自动管理。
 
 ## 启动
 
@@ -151,6 +151,7 @@ npm run desktop:build
 ├─ data\media\
 ├─ backups\
 ├─ config.env
+├─ tools\dws\dws.exe
 ├─ window-state.json
 ├─ logs\
 └─ electron\
@@ -160,12 +161,14 @@ npm run desktop:build
 - 窗口正常位置、尺寸和最大化状态保存在 `window-state.json`。支持副屏坐标记忆；重启时若原显示器不存在，会把窗口收回到最近显示器的可见范围内。
 - 应用使用单实例锁；重复启动会显示已有窗口。
 - 点击主窗口关闭按钮只隐藏到系统托盘，后台服务继续运行。
-- 点击或双击托盘图标可恢复主窗口；托盘菜单提供“显示主窗口”“隐藏到托盘”“退出”。
-- 顶部“配置”按钮和托盘“配置…”菜单均可打开连接配置，填写钉钉身份、`dws` 可执行文件与超时时间；保存后立即生效，无需重启。
-- 初次空数据目录若未配置 `DWQ_PROFILE`，直接导入或导出 `.dw` 会自动打开配置窗口并提示补充身份。
+- 点击或双击托盘图标可恢复主窗口；托盘菜单提供“显示主窗口”“隐藏到托盘”“导出数据…”“导入数据…”“配置…”和“退出”。
+- 顶部栏只保留“新建任务”和“同步钉钉收藏”，不显示导出、导入和配置按钮；`.dw` 导出、导入与连接配置统一从托盘菜单进入。
+- 启动时若 `config.env` 中 `DWQ_PROFILE` 为空，窗口显示后自动打开“连接配置”；配置完成后再次启动不再自动弹出。
+- 配置窗口只编辑钉钉身份和 `dws` 超时；`dws` 安装位置以只读方式展示，并标明系统安装、应用自动安装、安装中或安装失败状态。保存后立即生效，无需重启。
+- 桌面版启动时先检测系统 PATH 中是否存在 `dws.exe`、`dws.cmd` 等默认安装；存在则直接使用。未找到时使用 `%LOCALAPPDATA%\daily-work\tools\dws\dws.exe`（设置 `DWQ_USER_DIR` 时为对应数据目录下的 `tools\dws`）；该文件也不存在时自动从官方 GitHub Release 下载当前 Windows 架构的安装包，网络失败自动重试，校验 SHA-256 后解压安装。安装失败时配置窗口显示原因并提供“重试安装”。
 - 只有选择“退出”才关闭本机服务、SQLite 和 Electron 进程。
 - 桌面版回跳通过 preload IPC 从本机服务换取短时效入群链接，再用系统默认方式打开，不在桌面窗口中加载远程页面。
-- `config.env` 保存 `DWQ_PROFILE`、`DWQ_DWS_BIN`、`DWQ_TIMEOUT` 等设置；不包含钉钉 token。桌面配置窗口会保留文件中的注释和未知配置项。
+- `config.env` 保存 `DWQ_PROFILE`、`DWQ_TIMEOUT` 等设置；不包含钉钉 token。桌面配置窗口会保留文件中的注释和未知配置项，旧版遗留的 `DWQ_DWS_BIN` 不再参与桌面版路径选择。
 
 从旧的仓库式数据目录迁移：
 
@@ -264,7 +267,7 @@ npm run restore -- --from backups/worklog-YYYYMMDDTHH --to D:\path\to\data --for
 
 ## 跨电脑同步（.dw）
 
-- 点击顶部“导出数据”下载 `daily-work-YYYYMMDD-HHmm.dw`，点击“导入数据”选择 `.dw` 文件。
+- 在 Windows 桌面版托盘菜单点击“导出数据…”选择保存位置并生成 `daily-work-YYYYMMDD-HHmm.dw`，点击“导入数据…”选择 `.dw` 文件。
 - `.dw` 是 ZIP 容器，包含 `manifest.json`、`data.json` 和按 SHA-256 寻址的媒体文件，不包含可执行脚本。
 - 同步数据：任务、标签及关联、工作日、工作日引用、投入时段、状态历史、任务关联消息快照及其引用的媒体。
 - 不同步：界面偏好、待归类队列、忽略名单、采集映射、运行日志、`dwq_meta`、`.env`、钉钉身份配置或登录凭据。
@@ -330,17 +333,18 @@ npm run web:build
 # 真实浏览器端到端（使用本机 Chrome/Edge 与 dws 桩）
 npm run web:e2e
 
-# 真实 Electron 目录版端到端（空用户目录配置入口与 .dw 导出）
+# 真实 Electron 目录版端到端（首次自动配置、托盘导入导出与 dws 路径展示）
 npm run desktop:e2e
 ```
 
 当前基线：
 
-- 后端测试：110 项。
-- 前端交互与定时器测试：32 项。
+- 后端测试：116 项。
+- 前端交互与定时器测试：34 项。
 - Electron 开发模式与目录便携构建的关闭隐藏、托盘恢复、干净退出冒烟通过。
-- 空用户目录首次启动可打开配置窗口，保存后立即生效，`.dw` 导出与导入不再因缺少钉钉身份失败。
-- 真实 Chrome 端到端与 `.dw` 导出/覆盖导入流程通过。
+- 空用户目录首次启动自动打开配置窗口并显示 `dws` 安装位置；配置保存后立即生效，再次启动不再自动弹出。托盘入口的 `.dw` 导出与导入链路通过真实 Electron 端到端验证。
+- 后端测试覆盖 `.dw` 导出/导入、并行覆盖确认与自动备份；测试覆盖系统 `dws` 检测、托管目录检测、官方安装包 SHA-256 校验与自动解压安装。
+- 真实 Chrome 端到端交互通过。
 - 真实收藏同步、媒体下载、取消收藏、`/go` 与交接窗口自动关闭已在目标机器验证。
 
 ## 遗留事项与当前限制

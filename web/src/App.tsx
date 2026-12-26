@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { ApiError, api } from './api';
-import type { DesktopConfig } from './desktop';
+import type { DesktopAction, DesktopConfig, DesktopDwsStatus } from './desktop';
 import { TaskDetailPanel } from './TaskDetailPanel';
 import { TaskPanel } from './TaskPanel';
 import { WorkdayPanel } from './WorkdayPanel';
 import { formatDateLabel, STATUS_ORDER } from './format';
 import type { TaskTagDraft } from './TaskTags';
-import { TooltipButton } from './TooltipButton';
 import type {
   BoardResponse,
   SyncImportPlan,
@@ -65,15 +64,16 @@ export default function App() {
   const [desktopConfigOpen, setDesktopConfigOpen] = useState(false);
   const [desktopConfigSaving, setDesktopConfigSaving] = useState(false);
   const [desktopConfigError, setDesktopConfigError] = useState<string | null>(null);
-  const [desktopConfigDraft, setDesktopConfigDraft] = useState<Pick<DesktopConfig, 'profile' | 'dwsBin' | 'timeoutSec'> & {
+  const [desktopConfigDraft, setDesktopConfigDraft] = useState<Pick<DesktopConfig, 'profile' | 'timeoutSec'> & {
     configFile: string;
-  }>({ profile: '', dwsBin: 'dws', timeoutSec: 45, configFile: '' });
+  }>({ profile: '', timeoutSec: 45, configFile: '' });
+  const [desktopDws, setDesktopDws] = useState<DesktopDwsStatus | null>(null);
+  const [dwsRetrying, setDwsRetrying] = useState(false);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [splitter, setSplitter] = useState<SplitterRatio>(DEFAULT_SPLITTER);
   const splitterRef = useRef<SplitterRatio>(DEFAULT_SPLITTER);
   const workspaceRef = useRef<HTMLElement | null>(null);
-  const importInputRef = useRef<HTMLInputElement | null>(null);
   const dragRef = useRef<{ axis: 'v' | 'h'; pointerId: number } | null>(null);
   const preferredDateRef = useRef<string | null | undefined>(undefined);
 
@@ -88,6 +88,7 @@ export default function App() {
         return;
       }
       setDesktopConfigDraft(result.config);
+      setDesktopDws(result.dws ?? null);
     } catch (reason) {
       setDesktopConfigError(errorMessage(reason));
     }
@@ -95,7 +96,7 @@ export default function App() {
 
   useEffect(() => {
     if (!window.dailyWorkDesktop) return;
-    window.dailyWorkDesktop.onOpenConfig(() => void openDesktopConfig());
+    window.dailyWorkDesktop.onDwsStatus((status) => setDesktopDws(status));
   }, [openDesktopConfig]);
 
   const saveDesktopConfig = async (event: FormEvent<HTMLFormElement>) => {
@@ -106,7 +107,6 @@ export default function App() {
     try {
       const result = await window.dailyWorkDesktop.saveConfig({
         profile: desktopConfigDraft.profile.trim(),
-        dwsBin: desktopConfigDraft.dwsBin.trim() || 'dws',
         timeoutSec: Number(desktopConfigDraft.timeoutSec),
       });
       if (!result.ok || !result.config) {
@@ -114,6 +114,7 @@ export default function App() {
         return;
       }
       setDesktopConfigDraft(result.config);
+      setDesktopDws(result.dws ?? desktopDws);
       setDesktopConfigOpen(false);
       setError(null);
       setSyncNotice('桌面配置已保存并立即生效。');
@@ -121,6 +122,24 @@ export default function App() {
       setDesktopConfigError(errorMessage(reason));
     } finally {
       setDesktopConfigSaving(false);
+    }
+  };
+
+  const retryDwsInstall = async () => {
+    if (!window.dailyWorkDesktop || dwsRetrying) return;
+    setDwsRetrying(true);
+    setDesktopConfigError(null);
+    try {
+      const result = await window.dailyWorkDesktop.retryDwsInstall();
+      if (!result.ok) {
+        setDesktopConfigError(result.error || '重试安装 dws 失败');
+        return;
+      }
+      if (result.dws) setDesktopDws(result.dws);
+    } catch (reason) {
+      setDesktopConfigError(errorMessage(reason));
+    } finally {
+      setDwsRetrying(false);
     }
   };
 
@@ -390,11 +409,19 @@ export default function App() {
   };
 
   const exportDw = async () => {
+    if (syncTransferBusy) return;
     setSyncTransferBusy('export');
     setError(null);
     setSyncNotice(null);
     try {
       const { blob, filename } = await api.exportDw();
+      if (window.dailyWorkDesktop) {
+        const saved = await window.dailyWorkDesktop.saveDwFile(filename, new Uint8Array(await blob.arrayBuffer()));
+        if (saved.canceled) return;
+        if (!saved.ok) throw new Error(saved.error || '保存导出文件失败');
+        setSyncNotice(`已导出 ${saved.fileName || filename}。`);
+        return;
+      }
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -416,19 +443,19 @@ export default function App() {
     }
   };
 
-  const inspectDwImport = async (file: File) => {
+  const inspectDwImport = async (fileName: string, buffer: ArrayBuffer) => {
+    if (syncTransferBusy) return;
     setSyncTransferBusy('inspect');
     setError(null);
     setSyncNotice(null);
     try {
-      const buffer = await file.arrayBuffer();
       const plan = await api.inspectDw(buffer);
       if (plan.mode === 'already-current') {
         setSyncNotice('本机已经是这个 .dw 文件的版本，无需导入。');
         return;
       }
       if (plan.mode === 'overwrite-required') {
-        setPendingImport({ buffer, plan, fileName: file.name });
+        setPendingImport({ buffer, plan, fileName });
         return;
       }
       await applyDwImport(
@@ -445,6 +472,28 @@ export default function App() {
       }
     } finally {
       setSyncTransferBusy((current) => current === 'inspect' ? null : current);
+    }
+  };
+
+  const pickDwImport = async () => {
+    if (!window.dailyWorkDesktop || syncTransferBusy) return;
+    setError(null);
+    setSyncNotice(null);
+    try {
+      const picked = await window.dailyWorkDesktop.pickDwFile();
+      if (!picked.ok) {
+        if (!picked.canceled) setError(`导入失败：${picked.error || '选择 .dw 文件失败'}`);
+        return;
+      }
+      if (!picked.fileName || !picked.data) {
+        setError('导入失败：未读取到 .dw 文件内容');
+        return;
+      }
+      const bytes = picked.data instanceof Uint8Array ? picked.data : new Uint8Array(picked.data);
+      const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+      await inspectDwImport(picked.fileName, buffer);
+    } catch (reason) {
+      setError(`导入失败：${errorMessage(reason)}`);
     }
   };
 
@@ -530,6 +579,15 @@ export default function App() {
     ),
   );
 
+  useEffect(() => {
+    if (!window.dailyWorkDesktop) return;
+    window.dailyWorkDesktop.onAction((action: DesktopAction) => {
+      if (action === 'config') void openDesktopConfig();
+      else if (action === 'export') void exportDw();
+      else if (action === 'import') void pickDwImport();
+    });
+  });
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -553,49 +611,6 @@ export default function App() {
           <button type="button" className="sync-button" onClick={() => void syncQueue()} disabled={syncing || refreshing}>
             {syncing ? '同步中…' : '同步钉钉收藏'}
           </button>
-          <TooltipButton
-            className="data-button"
-            tip={'导出当前同步数据为 .dw 文件'}
-            placement="bottom"
-            anchorClassName="tooltip-align-right"
-            disabled={Boolean(syncTransferBusy)}
-            onClick={() => void exportDw()}
-          >
-            {syncTransferBusy === 'export' ? '导出中…' : '导出数据'}
-          </TooltipButton>
-          <TooltipButton
-            className="data-button"
-            tip={'导入 .dw 文件；\n并行修改时需确认覆盖'}
-            placement="bottom"
-            anchorClassName="tooltip-align-right"
-            disabled={Boolean(syncTransferBusy)}
-            onClick={() => importInputRef.current?.click()}
-          >
-            {syncTransferBusy === 'inspect' ? '校验中…' : syncTransferBusy === 'apply' ? '导入中…' : '导入数据'}
-          </TooltipButton>
-          {window.dailyWorkDesktop && (
-            <TooltipButton
-              className="data-button config-button"
-              tip={'桌面配置；\n设置钉钉身份与 dws 路径'}
-              placement="bottom"
-              anchorClassName="tooltip-align-right"
-              onClick={() => void openDesktopConfig()}
-            >
-              配置
-            </TooltipButton>
-          )}
-          <input
-            ref={importInputRef}
-            className="sync-file-input"
-            type="file"
-            accept=".dw,application/zip"
-            aria-label="选择 .dw 文件"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) void inspectDwImport(file);
-            }}
-          />
         </div>
       </header>
 
@@ -726,17 +741,6 @@ export default function App() {
                 可由命令 <code>dws profile list</code> 获取。未配置时无法导出或导入 .dw；导入还要求两台电脑的钉钉身份一致。
               </p>
               <label>
-                <span>dws 可执行文件（DWQ_DWS_BIN）</span>
-                <input
-                  value={desktopConfigDraft.dwsBin}
-                  placeholder="dws"
-                  disabled={desktopConfigSaving}
-                  onChange={(event) => setDesktopConfigDraft((current) => ({
-                    ...current, dwsBin: event.target.value,
-                  }))}
-                />
-              </label>
-              <label>
                 <span>dws 超时（秒）</span>
                 <input
                   type="number"
@@ -749,6 +753,30 @@ export default function App() {
                   }))}
                 />
               </label>
+              <div className="config-dws-info">
+                <span>dws 安装位置</span>
+                <code>{desktopDws?.location || '检测中…'}</code>
+                <div className="config-dws-status-row">
+                  <span className={`config-dws-status ${desktopDws?.status || 'installing'}`}>
+                    {desktopDws?.status === 'ready' && (desktopDws.source === 'system' ? '已就绪 · 系统安装' : '已就绪 · 应用自动安装')}
+                    {desktopDws?.status === 'installing' && '正在自动安装…'}
+                    {desktopDws?.status === 'error' && '自动安装失败'}
+                  </span>
+                  {desktopDws?.status === 'error' && (
+                    <button
+                      type="button"
+                      className="mini-action"
+                      disabled={dwsRetrying}
+                      onClick={() => void retryDwsInstall()}
+                    >
+                      {dwsRetrying ? '重试中…' : '重试安装'}
+                    </button>
+                  )}
+                </div>
+                {desktopDws?.status === 'error' && desktopDws.error && (
+                  <p className="config-error">{desktopDws.error}</p>
+                )}
+              </div>
               <p className="config-file-path">
                 <span>配置文件</span>
                 <code>{desktopConfigDraft.configFile}</code>

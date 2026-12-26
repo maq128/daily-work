@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const KEYS = ['DWQ_PROFILE', 'DWQ_DWS_BIN', 'DWQ_TIMEOUT'];
+const KEYS = ['DWQ_PROFILE', 'DWQ_TIMEOUT'];
 
 function parseEnv(text) {
   const out = {};
@@ -25,7 +25,6 @@ function readConfig(file) {
   const parsedTimeout = Number(env.DWQ_TIMEOUT || 45);
   return {
     profile: env.DWQ_PROFILE || '',
-    dwsBin: env.DWQ_DWS_BIN || 'dws',
     timeoutSec: Number.isFinite(parsedTimeout) && parsedTimeout > 0 ? parsedTimeout : 45,
     configFile: file,
   };
@@ -33,24 +32,21 @@ function readConfig(file) {
 
 function validateConfig(input) {
   const profile = String(input && input.profile || '').trim();
-  const dwsBin = String(input && input.dwsBin || 'dws').trim() || 'dws';
   const timeoutSec = Number(input && input.timeoutSec);
-  if (/[\r\n]/.test(profile) || /[\r\n]/.test(dwsBin)) throw new Error('配置项不能包含换行');
+  if (/[\r\n]/.test(profile)) throw new Error('配置项不能包含换行');
   if (profile && !/^\S+:\S+$/.test(profile)) {
     throw new Error('钉钉身份格式应为 corpId:userId，可从 dws profile list 获取');
   }
-  if (/\s{2,}/.test(dwsBin)) throw new Error('dws 可执行文件路径格式不正确');
   if (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 600) {
     throw new Error('超时时间必须是 1 到 600 之间的整数秒');
   }
-  return { profile, dwsBin, timeoutSec };
+  return { profile, timeoutSec };
 }
 
 function saveConfig(file, input) {
   const value = validateConfig(input);
   const updates = {
     DWQ_PROFILE: value.profile,
-    DWQ_DWS_BIN: value.dwsBin,
     DWQ_TIMEOUT: String(value.timeoutSec),
   };
   const existing = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').split('\n') : [];

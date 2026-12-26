@@ -159,8 +159,8 @@ try {
   assert.equal(await topbar.getByText(/待归类/).count(), 0);
   const syncButton = topbar.getByRole('button', { name: '同步钉钉收藏' });
   const newTaskButton = topbar.getByRole('button', { name: '新建任务' });
-  const exportButton = topbar.getByRole('button', { name: '导出数据' });
-  const importButton = topbar.getByRole('button', { name: '导入数据' });
+  assert.equal(await topbar.getByRole('button', { name: /导出|导入/ }).count(), 0);
+  assert.equal(await topbar.getByRole('button', { name: '配置' }).count(), 0);
   const syncStyle = await syncButton.evaluate((element) => {
     const style = getComputedStyle(element);
     return { backgroundColor: style.backgroundColor, borderColor: style.borderColor };
@@ -179,9 +179,6 @@ try {
   const syncBox = await syncButton.boundingBox();
   const newTaskBox = await newTaskButton.boundingBox();
   assert.ok(syncBox && newTaskBox && newTaskBox.x < syncBox.x);
-  const exportBox = await exportButton.boundingBox();
-  const importBox = await importButton.boundingBox();
-  assert.ok(exportBox && importBox && syncBox.x < exportBox.x && exportBox.x < importBox.x);
   assert.equal(await newTaskButton.locator('.new-task-plus').count(), 1);
   const newTaskButtonStyle = await newTaskButton.evaluate((element) => {
     const style = getComputedStyle(element);
@@ -602,43 +599,11 @@ try {
   await separator.dblclick();
   await waitForPref(base, (prefs) => Math.abs(prefs.splitter?.vRatio - 0.34) < 0.01);
 
-  const downloadPromise = page.waitForEvent('download');
-  await exportButton.click();
-  const download = await downloadPromise;
-  const transferPath = path.join(dataDir, 'e2e-transfer.dw');
-  await download.saveAs(transferPath);
-  assert.match(download.suggestedFilename(), /^daily-work-\d+T\d+\.dw$/);
-  assert.ok(fs.statSync(transferPath).size > 100);
-  await page.locator('.notice-banner').getByText(/已导出 daily-work-/).waitFor();
-
-  const e2eDetailTitle = page.getByLabel('任务详情').getByLabel('任务标题');
-  await e2eDetailTitle.fill('E2E 并行修改');
-  const parallelSaved = page.waitForResponse((response) => (
-    response.request().method() === 'PATCH' && response.url().includes('/api/tasks/')
-  ));
-  await e2eDetailTitle.press('Tab');
-  await parallelSaved;
-
-  await page.getByLabel('选择 .dw 文件').setInputFiles(transferPath);
-  const overwriteDialog = page.getByRole('dialog', { name: '覆盖本机同步数据？' });
-  await overwriteDialog.waitFor();
-  assert.match(await overwriteDialog.textContent(), /待归类队列、忽略名单、运行日志和钉钉身份会保留/);
-  await overwriteDialog.getByRole('button', { name: '确认覆盖' }).click();
-  await overwriteDialog.waitFor({ state: 'detached' });
-  await page.locator('.notice-banner').getByText(/已覆盖导入 .dw 文件/).waitFor();
-  assert.match(await page.locator('.notice-banner').textContent(), /已自动备份本机原数据/);
-  await page.getByLabel('每日任务情况').getByText('E2E 任务已更新').waitFor();
-  const backups = fs.readdirSync(path.join(dataDir, 'backups')).filter((name) => name.startsWith('pre-import-'));
-  assert.ok(backups.length >= 1);
-  const backupDir = path.join(dataDir, 'backups', backups.at(-1));
-  assert.equal(fs.existsSync(path.join(backupDir, 'worklog.db')), true);
-  assert.equal(fs.existsSync(path.join(backupDir, 'media')), true);
-
   assert.deepEqual(pageErrors, []);
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步钉钉收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位 → .dw 导出/覆盖导入');
+  console.log('E2E PASS: 开工 → 同步钉钉收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条拖拽与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

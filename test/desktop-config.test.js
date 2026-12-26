@@ -36,24 +36,24 @@ test('桌面连接配置可读取校验并原子更新', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dwq-desktop-config-'));
   const file = path.join(dir, 'config.env');
   try {
-    fs.writeFileSync(file, '# 保留注释\nUSER_TZ=Asia/Shanghai\nDWQ_PROFILE=\nDWQ_TIMEOUT=45\n', 'utf8');
+    fs.writeFileSync(file, '# 保留注释\nUSER_TZ=Asia/Shanghai\nDWQ_PROFILE=\nDWQ_DWS_BIN=legacy-dws\nDWQ_TIMEOUT=45\n', 'utf8');
     assert.deepEqual(configFile.readConfig(file), {
-      profile: '', dwsBin: 'dws', timeoutSec: 45, configFile: file,
+      profile: '', timeoutSec: 45, configFile: file,
     });
     const saved = configFile.saveConfig(file, {
-      profile: 'corp-1:user-1', dwsBin: 'C:\\Program Files\\dws\\dws.exe', timeoutSec: 60,
+      profile: 'corp-1:user-1', timeoutSec: 60,
     });
     assert.equal(saved.profile, 'corp-1:user-1');
-    assert.equal(saved.dwsBin, 'C:\\Program Files\\dws\\dws.exe');
     assert.equal(saved.timeoutSec, 60);
     assert.match(fs.readFileSync(file, 'utf8'), /# 保留注释/);
     assert.match(fs.readFileSync(file, 'utf8'), /USER_TZ=Asia\/Shanghai/);
+    assert.match(fs.readFileSync(file, 'utf8'), /DWQ_DWS_BIN=legacy-dws/);
     assert.throws(
-      () => configFile.saveConfig(file, { profile: 'bad profile', dwsBin: 'dws', timeoutSec: 45 }),
+      () => configFile.saveConfig(file, { profile: 'bad profile', timeoutSec: 45 }),
       /corpId:userId/
     );
     assert.throws(
-      () => configFile.saveConfig(file, { profile: 'corp:user', dwsBin: 'dws', timeoutSec: 0 }),
+      () => configFile.saveConfig(file, { profile: 'corp:user', timeoutSec: 0 }),
       /1 到 600/
     );
   } finally {

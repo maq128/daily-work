@@ -16,6 +16,8 @@ const {
 const { resolveUserRoot } = require('./paths.cjs');
 const windowState = require('./window-state.cjs');
 const desktopConfig = require('./config-file.cjs');
+const dwsInstaller = require('./dws-installer.cjs');
+const { trayMenuTemplate } = require('./tray-menu.cjs');
 
 const APP_NAME = 'daily-work';
 const USER_ROOT = resolveUserRoot(process.env, os.homedir());
@@ -34,8 +36,7 @@ if (!fs.existsSync(CONFIG_FILE)) {
     '# 日常工作记录桌面版配置',
     '# 钉钉组织身份（corpId:userId），来自 dws profile list',
     '# DWQ_PROFILE=',
-    '# dws 可执行文件；GUI 找不到 PATH 时可填写绝对路径',
-    'DWQ_DWS_BIN=dws',
+    '# dws 由应用自动检测；系统未安装时自动安装到数据目录 tools\\dws',
     'DWQ_TIMEOUT=45',
     '',
   ].join('\r\n'), 'utf8');
@@ -63,6 +64,8 @@ let isQuitting = false;
 let quitReady = false;
 let stopPromise = null;
 let windowStateTimer = null;
+let dwsState = null;
+let dwsInstallPromise = null;
 
 function log(message) {
   try {
@@ -105,7 +108,7 @@ function showMainWindow() {
   log('window shown');
 }
 
-function createMainWindow() {
+function createMainWindow(autoOpenConfig = false) {
   const displays = screen.getAllDisplays().map((display) => display.workArea);
   const savedState = windowState.load(WINDOW_STATE_FILE, displays);
   mainWindow = new BrowserWindow({
@@ -161,6 +164,7 @@ function createMainWindow() {
   mainWindow.once('ready-to-show', () => {
     if (savedState.isMaximized) mainWindow.maximize();
     showMainWindow();
+    if (autoOpenConfig) mainWindow.webContents.send('desktop:action', 'config');
   });
   if (process.argv.includes('--desktop-smoke')) {
     mainWindow.webContents.once('did-finish-load', runDesktopSmoke);
@@ -172,25 +176,31 @@ function createTray() {
   const trayImage = nativeImage.createFromPath(iconPath('tray.png'));
   tray = new Tray(trayImage.isEmpty() ? appIcon() : trayImage);
   tray.setToolTip('日常工作记录');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '显示主窗口', click: showMainWindow },
-    { label: '隐藏到托盘', click: () => { if (mainWindow) mainWindow.hide(); } },
-    { label: '配置…', click: openConfigDialog },
-    { type: 'separator' },
-    { label: '退出', click: () => { isQuitting = true; app.quit(); } },
-  ]));
+  tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate({
+    show: showMainWindow,
+    hide: () => { if (mainWindow) mainWindow.hide(); },
+    export: () => dispatchDesktopAction('export'),
+    import: () => dispatchDesktopAction('import'),
+    config: () => dispatchDesktopAction('config'),
+    quit: () => { isQuitting = true; app.quit(); },
+  })));
   tray.on('click', showMainWindow);
   tray.on('double-click', showMainWindow);
   log('tray created');
 }
 
-function openConfigDialog() {
+function dispatchDesktopAction(action) {
   showMainWindow();
   if (!mainWindow || !mainWindow.webContents) return;
+  const send = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('desktop:action', action);
+    }
+  };
   if (mainWindow.webContents.isLoading()) {
-    mainWindow.webContents.once('did-finish-load', () => mainWindow.webContents.send('desktop:open-config'));
+    mainWindow.webContents.once('did-finish-load', send);
   } else {
-    mainWindow.webContents.send('desktop:open-config');
+    send();
   }
 }
 
@@ -199,13 +209,101 @@ function trustedRenderer(event) {
   return Boolean(backendPort && url && url.startsWith(`http://127.0.0.1:${backendPort}/`));
 }
 
+function sendDwsStatus() {
+  if (mainWindow && !mainWindow.isDestroyed() && dwsState) {
+    mainWindow.webContents.send('desktop:dws-status', dwsState);
+  }
+}
+
+function applyDwsRuntime() {
+  const { cfg } = require('../src/config');
+  if (dwsState && dwsState.bin) cfg.dwsBin = dwsState.bin;
+  try { require('../src/collector').resetSpawnMode(); } catch { /* 采集器尚未加载 */ }
+}
+
 function applyDesktopConfig(config) {
   const { cfg } = require('../src/config');
   cfg.profile = config.profile;
-  cfg.dwsBin = config.dwsBin;
   cfg.dwsTimeoutMs = config.timeoutSec * 1000;
-  try { require('../src/collector').resetSpawnMode(); } catch { /* 采集器尚未加载 */ }
+  applyDwsRuntime();
   return config;
+}
+
+function prepareDesktopRuntime() {
+  const config = desktopConfig.readConfig(CONFIG_FILE);
+  const detected = dwsInstaller.detectDws({ userRoot: USER_ROOT });
+  dwsState = {
+    status: detected.found ? 'ready' : 'installing',
+    source: detected.source,
+    location: detected.location,
+    bin: detected.bin,
+    version: null,
+    error: null,
+  };
+  applyDesktopConfig(config);
+  return { config, needsDwsInstall: !detected.found };
+}
+
+function startDwsInstall() {
+  if (!dwsState || dwsState.status === 'ready') return Promise.resolve(dwsState);
+  if (dwsInstallPromise) return dwsInstallPromise;
+  dwsState = { ...dwsState, status: 'installing', error: null };
+  sendDwsStatus();
+  log(`dws install started target=${dwsState.location}`);
+  dwsInstallPromise = dwsInstaller.installManagedDws({
+    targetFile: dwsState.location,
+    arch: process.arch,
+  }).then((result) => {
+    dwsState = {
+      status: 'ready',
+      source: 'managed',
+      location: result.location,
+      bin: result.location,
+      version: result.version,
+      error: null,
+    };
+    applyDwsRuntime();
+    log(`dws installed location=${result.location} version=${result.version}`);
+    return dwsState;
+  }).catch((error) => {
+    dwsState = {
+      ...dwsState,
+      status: 'error',
+      error: error && error.message ? error.message : String(error),
+    };
+    log(`dws install failed: ${dwsState.error}`);
+    return dwsState;
+  }).finally(() => {
+    dwsInstallPromise = null;
+    sendDwsStatus();
+  });
+  return dwsInstallPromise;
+}
+
+async function pickDwFile() {
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: '导入 .dw 同步包',
+    properties: ['openFile'],
+    filters: [{ name: 'daily-work 同步包', extensions: ['dw'] }],
+  });
+  if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
+  const filePath = result.filePaths[0];
+  const data = await fs.promises.readFile(filePath);
+  return { ok: true, fileName: path.basename(filePath), data: new Uint8Array(data) };
+}
+
+async function saveDwFile(payload) {
+  const fileName = path.basename(String(payload && payload.fileName || 'daily-work.dw'));
+  const result = await dialog.showSaveDialog(mainWindow, {
+    title: '导出同步数据',
+    defaultPath: path.join(app.getPath('downloads'), fileName),
+    filters: [{ name: 'daily-work 同步包', extensions: ['dw'] }],
+  });
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+  const data = payload && payload.data;
+  if (!(data instanceof Uint8Array)) return { ok: false, error: '导出数据格式无效' };
+  await fs.promises.writeFile(result.filePath, Buffer.from(data));
+  return { ok: true, filePath: result.filePath, fileName: path.basename(result.filePath) };
 }
 
 function startBackend() {
@@ -300,7 +398,7 @@ function main() {
   });
   ipcMain.handle('desktop:config-get', (event) => {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
-    return { ok: true, config: desktopConfig.readConfig(CONFIG_FILE) };
+    return { ok: true, config: desktopConfig.readConfig(CONFIG_FILE), dws: dwsState };
   });
   ipcMain.handle('desktop:config-save', (event, payload) => {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
@@ -308,13 +406,35 @@ function main() {
       const saved = desktopConfig.saveConfig(CONFIG_FILE, payload);
       applyDesktopConfig(saved);
       log('desktop config updated');
-      return { ok: true, config: saved };
+      return { ok: true, config: saved, dws: dwsState };
+    } catch (error) {
+      return { ok: false, error: error.message || String(error) };
+    }
+  });
+  ipcMain.handle('desktop:dws-retry', (event) => {
+    if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
+    if (dwsState && dwsState.status === 'error') void startDwsInstall();
+    return { ok: true, dws: dwsState };
+  });
+  ipcMain.handle('desktop:pick-dw', async (event) => {
+    if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
+    try {
+      return await pickDwFile();
+    } catch (error) {
+      return { ok: false, error: error.message || String(error) };
+    }
+  });
+  ipcMain.handle('desktop:save-dw', async (event, payload) => {
+    if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
+    try {
+      return await saveDwFile(payload);
     } catch (error) {
       return { ok: false, error: error.message || String(error) };
     }
   });
   app.whenReady().then(async () => {
     log(`desktop starting pid=${process.pid} userRoot=${USER_ROOT}`);
+    const startup = prepareDesktopRuntime();
     try {
       await startBackend();
     } catch (error) {
@@ -324,9 +444,9 @@ function main() {
       app.quit();
       return;
     }
-    createMainWindow();
-    applyDesktopConfig(desktopConfig.readConfig(CONFIG_FILE));
+    createMainWindow(!startup.config.profile.trim());
     createTray();
+    if (startup.needsDwsInstall) void startDwsInstall();
   }).catch((error) => {
     dialog.showErrorBox('日常工作记录启动失败', String(error && error.message || error));
     isQuitting = true;
