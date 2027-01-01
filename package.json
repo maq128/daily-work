@@ -1,0 +1,73 @@
+{
+  "name": "daily-work",
+  "version": "0.3.0",
+  "private": true,
+  "description": "日常工作记录 · 本机 Web 与 Windows 桌面版",
+  "type": "commonjs",
+  "main": "desktop/main.cjs",
+  "author": "daily-work",
+  "scripts": {
+    "start": "node src/server.js",
+    "migrate": "node src/migrate.js",
+    "doctor": "node src/doctor.js",
+    "test": "node --test \"test/*.test.js\"",
+    "smoke": "node scripts/e2e-smoke.js",
+    "backup": "node scripts/backup.js",
+    "restore": "node scripts/restore.js",
+    "web:dev": "npm --prefix web run dev",
+    "web:typecheck": "npm --prefix web run typecheck",
+    "web:build": "npm --prefix web run build",
+    "web:test": "npm --prefix web test",
+    "web:e2e": "npm --prefix web run e2e",
+    "desktop:icons": "node scripts/generate-desktop-icons.js",
+    "desktop:dev": "npm run desktop:icons && electron .",
+    "desktop:build": "node scripts/build-desktop.js",
+    "desktop:e2e": "node scripts/desktop-e2e.js",
+    "desktop:migrate": "node scripts/migrate-desktop-user-data.js"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.1.0"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "local.daily-work.portable",
+    "productName": "daily-work",
+    "electronDist": "node_modules/electron/dist",
+    "asar": true,
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "directories": {
+      "output": "release-desktop",
+      "buildResources": "desktop/assets"
+    },
+    "files": [
+      "package.json",
+      "src/**/*",
+      "migrations/**/*",
+      "web/dist/**/*",
+      "desktop/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/better-sqlite3/**/*",
+      "desktop/assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "desktop/assets/icon.ico"
+    }
+  }
+}
