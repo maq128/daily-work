@@ -17,7 +17,7 @@ const day = '2026-12-22';
 
 test('工作日任务：处理中优先，其余按完成时间倒序，未完成项随后按更新时间倒序', () => {
   sm.openWorkday(day, D('00:10:00'));
-  const make = (title) => sm.createTask({ title, source: 'manual', at: D('00:20:00') });
+  const make = (title) => sm.createTask({ title, sourceKind: 'manual', at: D('00:20:00') });
 
   const early = make('早完成');
   sm.enterWorkday(early.id, day, D('01:00:00'));

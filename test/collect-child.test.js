@@ -40,9 +40,9 @@ test('路径 1 未就绪时明确失败，不误报成功、不崩溃', () => {
   const out = runProbe({ DWQ_DWS_BIN: 'definitely-not-a-real-dws-binary' });
   assertNoCrash(out);
   const parsed = JSON.parse(out.stdout);
-  assert.equal(parsed.status, 400);
-  assert.equal(parsed.body.error, 'DWS_NOT_FOUND',
-    'spawn ENOENT 必须映射成 DWS_NOT_FOUND（旧实现会掉到 DWS_BAD_OUTPUT / undefined）');
+  assert.equal(parsed.status, 200);
+  assert.equal(parsed.body.providers[0].ok, false);
+  assert.equal(parsed.body.providers[0].code, 'DWS_NOT_FOUND');
 });
 
 test('stub dws：路径 1 端到端可读能入库（验证 await + 解析契约，跨平台）', () => {
@@ -57,12 +57,13 @@ test('stub dws：路径 1 端到端可读能入库（验证 await + 解析契约
     assertNoCrash(out);
     const parsed = JSON.parse(out.stdout);
     assert.equal(parsed.status, 200, JSON.stringify(parsed.body));
-    assert.ok(parsed.body.ingest, '应返回 ingest 结果（未 await 时这里是 undefined → 400）');
+    assert.ok(parsed.body.providers[0].ingest, '应返回 ingest 结果');
     assert.equal(parsed.body.queue.length, 1);
-    assert.equal(parsed.body.queue[0].openMessageId, 'msgStub==');
-    assert.equal(parsed.body.queue[0].openConversationId, 'cidStub==');
+    assert.equal(parsed.body.queue[0].providerId, 'dingtalk');
+    assert.equal(parsed.body.queue[0].externalId, 'msgStub==');
+    assert.equal(parsed.body.queue[0].containerId, 'cidStub==');
     assert.equal(parsed.body.queue[0].senderName, '成员丙');
-    assert.match(parsed.body.queue[0].keyword || '', /demo stub marker/, '定位词应在入库时按正文清洗生成');
+    assert.match(parsed.body.queue[0].locator || '', /demo stub marker/, '定位词应在入库时按正文清洗生成');
   } finally { cleanup(stub); }
 });
 

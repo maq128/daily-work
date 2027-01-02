@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App, { splitterGridTemplates } from './App';
 import { cancelHandoffClose } from './clipboard';
 import type { DesktopAction, DesktopConfig, DesktopDwsStatus, DesktopThemeState } from './desktop';
-import type { BoardResponse, SyncImportPlan, TaskDetail, TaskSummary, TaskTag, WorkdayGroup } from './types';
+import type { BoardResponse, ProviderInfo, SyncImportPlan, TaskDetail, TaskSummary, TaskTag, WorkdayGroup } from './types';
 
 const TODAY = '2026-12-22';
 const TOMORROW = '2026-12-23';
@@ -20,26 +20,27 @@ function taskSummary(overrides: Partial<TaskSummary> = {}): TaskSummary {
     title: '任务一',
     status: 'todo',
     note: null,
-    source: 'favorite',
+    sourceKind: 'external',
+    sourceProviderId: 'dingtalk',
     createdAt: '2026-12-22T01:00:00.000Z',
     updatedAt: '2026-12-22T01:00:00.000Z',
     startedAt: null,
     finishedAt: null,
     openSession: null,
-    favoriteCleared: true,
-    favorLater: false,
     tags: [],
     workLogId: null,
     workDate: null,
     cardMessage: {
       id: 'm1',
-      openMessageId: 'msg-1==',
-      openConversationId: 'cid-1==',
-      groupTitle: '示例群',
+      providerId: 'dingtalk',
+      externalId: 'msg-1==',
+      containerId: 'cid-1==',
+      containerName: '示例群',
       senderName: '成员甲',
-      msgTime: '2026-12-22T09:00:00+08:00',
+      itemTime: '2026-12-22T09:00:00+08:00',
+      itemType: 'text',
       text: '请跟进示例任务',
-      keyword: '示例任务',
+      locator: '示例任务',
       sourceValid: true,
     },
     ...overrides,
@@ -54,15 +55,16 @@ function taskDetail(overrides: Partial<TaskDetail> = {}): TaskDetail {
     sessions: [],
     messages: [{
       id: 'm1',
-      openMessageId: 'msg-1==',
-      openConversationId: 'cid-1==',
-      groupTitle: '示例群',
+      providerId: 'dingtalk',
+      externalId: 'msg-1==',
+      containerId: 'cid-1==',
+      containerName: '示例群',
       senderName: '成员甲',
-      msgTime: '2026-12-22T09:00:00+08:00',
-      msgType: 'text',
+      itemTime: '2026-12-22T09:00:00+08:00',
+      itemType: 'text',
       text: '请跟进示例任务',
       media: [],
-      keyword: '示例任务',
+      locator: '示例任务',
       sourceValid: true,
       role: 'source',
     }],
@@ -78,6 +80,7 @@ interface MockState {
   tasks: Record<'todo' | 'doing' | 'done' | 'hold', TaskSummary[]>;
   detail: TaskDetail;
   tags: TaskTag[];
+  providers: ProviderInfo[];
   prefs: Record<string, unknown>;
   syncPlan?: SyncImportPlan;
   identityMissing?: boolean;
@@ -86,15 +89,17 @@ interface MockState {
 
 function initialQueue() {
   return {
-    openMessageId: 'msg-q==',
-    openConversationId: 'cid-q==',
-    groupTitle: '示例群',
+    itemId: 'item-q',
+    providerId: 'dingtalk',
+    externalId: 'msg-q==',
+    containerId: 'cid-q==',
+    containerName: '示例群',
     senderName: '成员乙',
-    msgTime: '2026-12-22T10:00:00+08:00',
-    msgType: 'text',
+    itemTime: '2026-12-22T10:00:00+08:00',
+    itemType: 'text',
     text: '请把这条消息转成任务',
     media: [],
-    keyword: '示例消息',
+    locator: '示例消息',
     firstSeenAt: '2026-12-22T02:00:00.000Z',
     degraded: { level: 'ok', hint: null },
     alternatives: [],
@@ -119,6 +124,14 @@ function makeState(): MockState {
     tasks: { todo: [task], doing: [], done: [], hold: [] },
     detail,
     tags: [],
+    providers: [{
+      id: 'dingtalk',
+      displayName: '钉钉',
+      enabled: true,
+      capabilities: ['sync', 'detail', 'acknowledge', 'handoff', 'identity', 'runtime'],
+      labels: { sync: '同步钉钉收藏', acknowledge: '移除钉钉收藏', acknowledgeShort: '钉钉收藏' },
+      status: { configured: true, healthy: true, message: 'dws 可用' },
+    }],
     prefs: { splitter: { vRatio: 0.34, hRatio: 0.57 } },
     calls: [],
   };
@@ -145,6 +158,7 @@ function installFetch(state: MockState) {
     const pathname = parsed.pathname;
 
     if (pathname === '/api/board' && method === 'GET') return reply(state.board);
+    if (pathname === '/api/providers' && method === 'GET') return reply({ items: state.providers });
     if (pathname === '/api/workdays' && method === 'GET') return reply({ items: state.workdays });
     if (pathname === '/api/prefs' && method === 'GET') return reply(state.prefs);
     if (pathname === '/api/prefs' && method === 'PUT') {
@@ -179,30 +193,33 @@ function installFetch(state: MockState) {
     }
     if (pathname === '/api/tasks' && method === 'POST') {
       const payload = body as {
-        openMessageId?: string;
+        providerId?: string;
+        externalId?: string;
         title?: string;
         note?: string | null;
         enterToday?: boolean;
-        keepFavorite?: boolean;
+        keepExternal?: boolean;
       };
-      const manual = !payload.openMessageId;
+      const manual = !payload.externalId;
       const next = taskDetail({
         id: manual ? 't-manual' : 't-new',
         title: payload.title || '新任务',
         note: payload.note ?? null,
-        source: manual ? 'manual' : 'favorite',
+        sourceKind: manual ? 'manual' : 'external',
+        sourceProviderId: manual ? null : payload.providerId || null,
         updatedAt: '2026-12-22T03:00:00.000Z',
         messages: manual ? [] : [{
           id: 'm-new',
-          openMessageId: 'msg-q==',
-          openConversationId: 'cid-q==',
-          groupTitle: '示例群',
+          providerId: payload.providerId || 'dingtalk',
+          externalId: payload.externalId || 'msg-q==',
+          containerId: 'cid-q==',
+          containerName: '示例群',
           senderName: '成员乙',
-          msgTime: '2026-12-22T10:00:00+08:00',
-          msgType: 'text',
+          itemTime: '2026-12-22T10:00:00+08:00',
+          itemType: 'text',
           text: '请把这条消息转成任务',
           media: [],
-          keyword: '示例消息',
+          locator: '示例消息',
           sourceValid: true,
           role: 'source',
         }],
@@ -217,7 +234,7 @@ function installFetch(state: MockState) {
       return reply({
         task: { id: next.id },
         detail: next,
-        favoriteCancel: manual ? undefined : payload.keepFavorite ? { attempted: false } : { attempted: true, ok: true },
+        acknowledge: manual ? undefined : payload.keepExternal ? { attempted: false } : { attempted: true, ok: true },
       });
     }
     const enterMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/enter$/);
@@ -252,22 +269,25 @@ function installFetch(state: MockState) {
       state.detail = { ...state.detail, workLogs: [] };
       return reply({ workLogId: decodeURIComponent(deleteMatch[1]), sessionDeleted: false });
     }
-    const attachMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/messages$/);
+    const attachMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/items$/);
     if (attachMatch && method === 'POST') {
-      const payload = body as { messageId: string };
-      const item = state.board.queue.find((entry) => entry.openMessageId === payload.messageId);
-      if (!item) return reply({ error: 'MESSAGE_NOT_FOUND' }, 404);
+      const payload = body as { providerId: string; externalId: string };
+      const item = state.board.queue.find((entry) => (
+        entry.providerId === payload.providerId && entry.externalId === payload.externalId
+      ));
+      if (!item) return reply({ error: 'EXTERNAL_ITEM_NOT_FOUND' }, 404);
       const added = {
-        id: `m-${payload.messageId}`,
-        openMessageId: item.openMessageId,
-        openConversationId: item.openConversationId,
-        groupTitle: item.groupTitle,
+        id: `m-${payload.externalId}`,
+        providerId: item.providerId,
+        externalId: item.externalId,
+        containerId: item.containerId,
+        containerName: item.containerName,
         senderName: item.senderName,
-        msgTime: item.msgTime,
-        msgType: item.msgType,
+        itemTime: item.itemTime,
+        itemType: item.itemType,
         text: item.text,
         media: item.media,
-        keyword: item.keyword,
+        locator: item.locator,
         sourceValid: true,
         role: 'context',
       };
@@ -276,9 +296,9 @@ function installFetch(state: MockState) {
         messages: [...state.detail.messages, added],
         updatedAt: '2026-12-22T05:00:00.000Z',
       };
-      state.board.queue = state.board.queue.filter((entry) => entry.openMessageId !== payload.messageId);
+      state.board.queue = state.board.queue.filter((entry) => entry.externalId !== payload.externalId);
       state.board.queueCount = state.board.queue.length;
-      return reply({ detail: state.detail, favoriteCancel: { attempted: true, ok: true } });
+      return reply({ detail: state.detail, acknowledge: { attempted: true, ok: true } });
     }
     const tagMatch = pathname.match(/^\/api\/tasks\/([^/]+)\/tags$/);
     if (tagMatch && method === 'PUT') {
@@ -331,7 +351,7 @@ function installFetch(state: MockState) {
       }));
       return reply({
         taskId: id,
-        deletedMessageIds: [],
+        deletedItems: [],
         deletedMediaKeys: [],
         mediaCleanupFailures: [],
       });
@@ -355,12 +375,16 @@ function installFetch(state: MockState) {
       return reply(state.detail);
     }
     if (pathname === '/api/queue/ignore' && method === 'POST') {
-      state.board.queue = state.board.queue.filter((item) => item.openMessageId !== (body as { openMessageId: string }).openMessageId);
+      const payload = body as { externalId: string };
+      state.board.queue = state.board.queue.filter((item) => item.externalId !== payload.externalId);
       state.board.queueCount = state.board.queue.length;
       return reply({ ok: true });
     }
     if (pathname === '/api/queue/refresh' && method === 'POST') {
-      return reply({ ingest: { read: 1, incomplete: false }, queueCount: state.board.queueCount });
+      return reply({
+        providers: [{ providerId: 'dingtalk', ok: true, ingest: { read: 1, incomplete: false } }],
+        queueCount: state.board.queueCount,
+      });
     }
     if (pathname === '/api/sync/export' && method === 'GET') {
       return {
@@ -372,7 +396,7 @@ function installFetch(state: MockState) {
     }
     if (pathname === '/api/sync/import/inspect' && method === 'POST') {
       if (state.identityMissing) {
-        return reply({ error: 'IDENTITY_NOT_CONFIGURED', hint: '未配置钉钉身份 DWQ_PROFILE，不能导出或导入 .dw' }, 409);
+        return reply({ error: 'PROVIDER_NOT_CONFIGURED', hint: '未配置钉钉身份 DWQ_PROFILE，不能导出或导入 .dw' }, 409);
       }
       const plan = state.syncPlan ?? {
         mode: 'seed',
@@ -446,12 +470,14 @@ function installDesktopBridge(overrides: Partial<NonNullable<Window['dailyWorkDe
   let statusHandler: (status: DesktopDwsStatus) => void = () => {};
   let themeHandler: (state: DesktopThemeState) => void = () => {};
   const config: DesktopConfig = {
+    providerId: 'dingtalk',
     profile: 'desktop-corp:desktop-user',
     timeoutSec: 45,
     theme: 'system',
     configFile: 'C:\\Users\\demo\\AppData\\Local\\daily-work\\config.env',
   };
   const dws: DesktopDwsStatus = {
+    providerId: 'dingtalk',
     status: 'ready',
     source: 'system',
     location: 'C:\\tools\\dws.cmd',
@@ -460,15 +486,15 @@ function installDesktopBridge(overrides: Partial<NonNullable<Window['dailyWorkDe
   };
   const bridge: NonNullable<Window['dailyWorkDesktop']> = {
     isDesktop: true,
-    openMessage: vi.fn(async () => ({ ok: true })),
-    getConfig: vi.fn(async () => ({ ok: true, config, dws })),
-    saveConfig: vi.fn(async (next) => ({ ok: true, config: { ...config, ...next }, dws })),
-    retryDwsInstall: vi.fn(async () => ({ ok: true, dws })),
+    openSource: vi.fn(async () => ({ ok: true })),
+    getProviderConfig: vi.fn(async () => ({ ok: true, config, dws })),
+    saveProviderConfig: vi.fn(async (_providerId, next) => ({ ok: true, config: { ...config, ...next }, dws })),
+    retryProviderRuntime: vi.fn(async () => ({ ok: true, dws })),
     pickDwFile: vi.fn(async () => ({ ok: false, canceled: true })),
     saveDwFile: vi.fn(async () => ({ ok: true, fileName: 'tray-export.dw' })),
     getTheme: vi.fn(async () => ({ ok: true, theme: 'system' as const, resolvedTheme: 'light' as const })),
     onAction: (callback) => { actionHandler = callback; },
-    onDwsStatus: (callback) => { statusHandler = callback; },
+    onProviderStatus: (callback) => { statusHandler = callback; },
     onThemeChanged: (callback) => { themeHandler = callback; },
     ...overrides,
   };
@@ -884,6 +910,12 @@ describe('M2 三面板交互', () => {
     expect(card!.querySelector('.task-status-row')).toBeNull();
     expect(card!.querySelector('.task-status-label')).toBeNull();
     expect(within(card!).getAllByRole('button')).toHaveLength(1);
+    const snapshot = card!.querySelector<HTMLElement>('.compact-message-card');
+    expect(snapshot).not.toBeNull();
+    const providerIcon = snapshot!.querySelector('.provider-mark-dingtalk');
+    const senderName = within(snapshot!).getByText('成员甲');
+    expect(providerIcon).not.toBeNull();
+    expect(providerIcon!.compareDocumentPosition(senderName) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const titleRow = card!.querySelector<HTMLElement>('.task-card-top');
     expect(titleRow).not.toBeNull();
     expect(within(titleRow!).getByText('正在处理')).toBeInTheDocument();
@@ -1022,10 +1054,11 @@ describe('M2 三面板交互', () => {
     await findDetailTitle('新任务');
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
     expect(create?.body).toMatchObject({
-      openMessageId: 'msg-q==',
+      providerId: 'dingtalk',
+      externalId: 'msg-q==',
       title: '新任务',
       enterToday: false,
-      keepFavorite: true,
+      keepExternal: true,
     });
   });
 
@@ -1053,7 +1086,7 @@ describe('M2 三面板交互', () => {
     await user.click(enterToday);
     await waitFor(() => expect(state.calls.some((call) => call.url === '/api/tasks' && call.method === 'POST')).toBe(true));
     const create = state.calls.find((call) => call.url === '/api/tasks' && call.method === 'POST');
-    expect(create?.body).toMatchObject({ openMessageId: 'msg-q==', enterToday: true, keepFavorite: false });
+    expect(create?.body).toMatchObject({ providerId: 'dingtalk', externalId: 'msg-q==', enterToday: true, keepExternal: false });
     await waitFor(() => expect(todayHeader).toHaveAttribute('aria-expanded', 'true'));
     await waitFor(() => expect(todayHeader.closest('.day-drawer')?.querySelector('.day-body-shell')).toHaveClass('open'));
   });
@@ -1065,10 +1098,10 @@ describe('M2 三面板交互', () => {
     const taskPanel = screen.getByLabelText('任务列表');
     await user.click(within(taskPanel).getByRole('button', { name: '忽略' }));
     await waitFor(() => expect(state.board.queueCount).toBe(0));
-    await waitFor(() => expect(within(taskPanel).queryByText('待归类钉钉收藏')).not.toBeInTheDocument());
+    await waitFor(() => expect(within(taskPanel).queryByText('待归类外部事项')).not.toBeInTheDocument());
     expect(taskPanel.querySelector('.queue-tray')).toBeNull();
     const ignore = state.calls.find((call) => call.url === '/api/queue/ignore');
-    expect(ignore?.body).toEqual({ openMessageId: 'msg-q==' });
+    expect(ignore?.body).toEqual({ providerId: 'dingtalk', externalId: 'msg-q==' });
 
     await user.dblClick(screen.getByRole('separator', { name: /调整工作日/ }));
     await waitFor(() => expect(state.calls.some((call) => call.url === '/api/prefs' && call.method === 'PUT')).toBe(true));
@@ -1104,18 +1137,25 @@ describe('M2 三面板交互', () => {
       await user.click(within(taskPanel).getByRole('button', { name: /任务一/ }));
       await findDetailTitle('任务一');
       const detail = screen.getByLabelText('任务详情');
+      expect(within(detail).getByRole('heading', { name: '钉钉聊天记录快照' })).toBeInTheDocument();
+      const detailSnapshot = detail.querySelector<HTMLElement>('.message-card');
+      expect(detailSnapshot).not.toBeNull();
+      const detailProviderIcon = detailSnapshot!.querySelector('.provider-mark-dingtalk');
+      const detailSender = within(detailSnapshot!).getByText('成员甲');
+      expect(detailProviderIcon).not.toBeNull();
+      expect(detailProviderIcon!.compareDocumentPosition(detailSender) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       const handoffButton = within(detail).getByRole('button', { name: '示例群' });
       const tooltip = document.getElementById(handoffButton.getAttribute('aria-describedby') ?? '');
       expect(tooltip).toHaveAttribute('role', 'tooltip');
-      expect(tooltip?.textContent).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。');
+      expect(tooltip?.textContent).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。');
       expect(handoffButton).toHaveTextContent('示例群');
-      expect(within(detail).queryByRole('button', { name: '复制定位词并打开原群' })).not.toBeInTheDocument();
+      expect(within(detail).queryByRole('button', { name: '复制定位信息并打开来源上下文' })).not.toBeInTheDocument();
       expect(handoffButton.closest('.message-card')).not.toBeNull();
       await user.click(handoffButton);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
       expect(openSpy).toHaveBeenCalledWith('about:blank', 'dwq-dingtalk-handoff', expect.stringContaining('popup=yes'));
-      expect(fakePopup.location.href).toBe('/go/msg-1%3D%3D');
-      expect(tooltip?.textContent).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。');
+      expect(fakePopup.location.href).toBe('/handoff/dingtalk/msg-1%3D%3D');
+      expect(tooltip?.textContent).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。');
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
     } finally {
       cancelHandoffClose();
@@ -1130,8 +1170,8 @@ describe('M2 三面板交互', () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const openMessage = vi.fn(async () => ({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' as const }));
-    installDesktopBridge({ openMessage });
+    const openSource = vi.fn(async () => ({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' as const }));
+    installDesktopBridge({ openSource });
     const openSpy = vi.spyOn(window, 'open');
     try {
       render(<App />);
@@ -1142,14 +1182,16 @@ describe('M2 三面板交互', () => {
       const detail = screen.getByLabelText('任务详情');
       const handoffButton = within(detail).getByRole('button', { name: '示例群' });
       const tooltip = document.getElementById(handoffButton.getAttribute('aria-describedby') ?? '');
-      expect(tooltip?.textContent).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。');
+      expect(tooltip?.textContent).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。');
       await user.click(handoffButton);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
       const status = await screen.findByRole('status');
       expect(status).toHaveTextContent('定位词已复制，未检测到钉钉客户端');
       expect(handoffButton.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(tooltip?.textContent).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。');
-      expect(openMessage).toHaveBeenCalledWith('msg-1==', 'cid-1==');
+      expect(tooltip?.textContent).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。');
+      expect(openSource).toHaveBeenCalledWith(
+        'dingtalk', 'msg-1==', 'cid-1==', expect.stringMatching(/\/handoff\/dingtalk\/msg-1%3D%3D$/),
+      );
       expect(openSpy).not.toHaveBeenCalled();
     } finally {
       openSpy.mockRestore();
@@ -1163,8 +1205,8 @@ describe('M2 三面板交互', () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const openMessage = vi.fn(async () => ({ ok: true }));
-    installDesktopBridge({ openMessage });
+    const openSource = vi.fn(async () => ({ ok: true }));
+    installDesktopBridge({ openSource });
     const openSpy = vi.spyOn(window, 'open');
     try {
       render(<App />);
@@ -1177,8 +1219,10 @@ describe('M2 三面板交互', () => {
       const tooltip = document.getElementById(handoffButton.getAttribute('aria-describedby') ?? '');
       await user.click(handoffButton);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例任务'));
-      await waitFor(() => expect(openMessage).toHaveBeenCalledWith('msg-1==', 'cid-1=='));
-      expect(tooltip?.textContent).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。');
+      await waitFor(() => expect(openSource).toHaveBeenCalledWith(
+        'dingtalk', 'msg-1==', 'cid-1==', expect.stringMatching(/\/handoff\/dingtalk\/msg-1%3D%3D$/),
+      ));
+      expect(tooltip?.textContent).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。');
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
       expect(openSpy).not.toHaveBeenCalled();
     } finally {
@@ -1257,13 +1301,13 @@ describe('M2 三面板交互', () => {
       expect(within(queueCard!).queryByRole('button', { name: '回原群' })).not.toBeInTheDocument();
       const actionTips = Array.from(queueCard!.querySelectorAll('.button-tooltip')).map((tip) => tip.textContent);
       expect(actionTips).toHaveLength(4);
-      expect(actionTips[0]).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。\n不修改钉钉收藏状态。');
+      expect(actionTips[0]).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。\n不修改来源中的条目状态。');
       expect(actionTips[1]).toContain('钉钉收藏');
-      expect(actionTips[2]).toContain('取消钉钉原生收藏');
-      expect(actionTips[3]).toContain('不会取消或修改钉钉收藏');
+      expect(actionTips[2]).toContain('移除钉钉收藏');
+      expect(actionTips[3]).toContain('不会修改来源中的条目状态');
       await user.click(group);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例消息'));
-      expect(fakePopup.location.href).toBe('/go/msg-q%3D%3D');
+      expect(fakePopup.location.href).toBe('/handoff/dingtalk/msg-q%3D%3D');
       expect(screen.queryByRole('status')).not.toBeInTheDocument();
     } finally {
       cancelHandoffClose();
@@ -1278,8 +1322,8 @@ describe('M2 三面板交互', () => {
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const openMessage = vi.fn(async () => ({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' as const }));
-    installDesktopBridge({ openMessage });
+    const openSource = vi.fn(async () => ({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' as const }));
+    installDesktopBridge({ openSource });
     const openSpy = vi.spyOn(window, 'open');
     try {
       render(<App />);
@@ -1290,7 +1334,7 @@ describe('M2 三面板交互', () => {
       const actions = queueCard!.querySelector<HTMLElement>('.queue-actions');
       const returnButton = within(queueCard!).getByRole('button', { name: '示例群' });
       const tooltip = document.getElementById(returnButton.getAttribute('aria-describedby') ?? '');
-      const tipText = '复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。\n不修改钉钉收藏状态。';
+      const tipText = '复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。\n不修改来源中的条目状态。';
       expect(tooltip?.textContent).toBe(tipText);
       await user.click(returnButton);
       await waitFor(() => expect(writeText).toHaveBeenCalledWith('示例消息'));
@@ -1300,7 +1344,9 @@ describe('M2 三面板交互', () => {
       expect(actions?.lastElementChild).toBe(status);
       const ignoreAnchor = within(queueCard!).getByRole('button', { name: '忽略' }).parentElement!;
       expect(ignoreAnchor.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      expect(openMessage).toHaveBeenCalledWith('msg-q==', 'cid-q==');
+      expect(openSource).toHaveBeenCalledWith(
+        'dingtalk', 'msg-q==', 'cid-q==', expect.stringMatching(/\/handoff\/dingtalk\/msg-q%3D%3D$/),
+      );
       expect(openSpy).not.toHaveBeenCalled();
     } finally {
       openSpy.mockRestore();
@@ -1813,15 +1859,16 @@ describe('M2 三面板交互', () => {
   it('取消主引用后每条快照独立保留群名回跳按钮且不提供定位词编辑入口', async () => {
     state.detail.messages.push({
       id: 'm2',
-      openMessageId: 'msg-2==',
-      openConversationId: 'cid-1==',
-      groupTitle: '示例群',
+      providerId: 'dingtalk',
+      externalId: 'msg-2==',
+      containerId: 'cid-1==',
+      containerName: '示例群',
       senderName: '成员乙',
-      msgTime: '2026-12-22T09:10:00+08:00',
-      msgType: 'text',
+      itemTime: '2026-12-22T09:10:00+08:00',
+      itemType: 'text',
       text: '补充消息',
       media: [],
-      keyword: '补充词',
+      locator: '补充词',
       sourceValid: true,
       role: 'context',
     });
@@ -1873,10 +1920,10 @@ describe('M2 三面板交互', () => {
     expect(attachButton).toBeEnabled();
     await user.click(attachButton);
     await waitFor(() => expect(state.calls.some((call) => (
-      call.method === 'POST' && call.url === '/api/tasks/t1/messages'
+      call.method === 'POST' && call.url === '/api/tasks/t1/items'
     ))).toBe(true));
-    const attach = state.calls.find((call) => call.method === 'POST' && call.url === '/api/tasks/t1/messages');
-    expect(attach?.body).toEqual({ messageId: 'msg-q==', role: 'context', cancelFavorite: true });
+    const attach = state.calls.find((call) => call.method === 'POST' && call.url === '/api/tasks/t1/items');
+    expect(attach?.body).toEqual({ providerId: 'dingtalk', externalId: 'msg-q==', role: 'context', acknowledge: true });
     expect(await within(detail).findByText('请把这条消息转成任务')).toBeInTheDocument();
     await waitFor(() => expect(within(taskPanel).queryByRole('button', { name: '关联到当前任务' })).not.toBeInTheDocument());
     expect(within(taskPanel).queryByText('请把这条消息转成任务')).not.toBeInTheDocument();
@@ -1890,7 +1937,7 @@ describe('M2 三面板交互', () => {
     state.detail = taskDetail({ ...existing });
     state.board.queue = [{
       ...initialQueue(),
-      openMessageId: 'msg-refavorite==',
+      externalId: 'msg-refavorite==',
       text: '重新收藏的消息',
       existingTask: { id: 't-existing', title: '已有任务', status: 'doing' },
     }];
@@ -1906,9 +1953,9 @@ describe('M2 三面板交互', () => {
       .toEqual(['示例群', '显示已有任务', '关联到当前任务', '忽略']);
     expect(within(queueCard!).getByRole('button', { name: '关联到当前任务' })).toBeDisabled();
     const tips = Array.from(queueCard!.querySelectorAll('.button-tooltip')).map((tip) => tip.textContent);
-    expect(tips[0]).toBe('复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。\n不修改钉钉收藏状态。');
-    expect(tips[1]).toBe('打开该收藏已关联的任务；\n不修改任务状态与钉钉收藏');
-    expect(tips[2]).toBe('该收藏已关联到已有任务；\n请点击“显示已有任务”查看');
+    expect(tips[0]).toBe('复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。\n不修改来源中的条目状态。');
+    expect(tips[1]).toBe('打开该来源条目已关联的任务；\n不修改任务状态与钉钉来源条目');
+    expect(tips[2]).toBe('该来源条目已关联到已有任务；\n请点击“显示已有任务”查看');
     await user.click(within(queueCard!).getByRole('button', { name: '显示已有任务' }));
     await waitFor(() => expect(within(taskPanel).getByRole('tab', { name: /处理中/ })).toHaveAttribute('aria-selected', 'true'));
     expect(await findDetailTitle('已有任务')).toHaveValue('已有任务');
@@ -2193,19 +2240,24 @@ describe('M2 三面板交互', () => {
 
   it('配置窗口显示 dws 安装位置、失败原因并可重试安装', async () => {
     const failed: DesktopDwsStatus = {
+      providerId: 'dingtalk',
       status: 'error',
       source: 'managed',
       location: 'C:\\Users\\demo\\AppData\\Local\\daily-work\\tools\\dws\\dws.exe',
       version: null,
       error: '下载 dws 失败：网络中断',
     };
-    const retryDwsInstall = vi.fn(async () => ({
+    const retryProviderRuntime = vi.fn(async () => ({
       ok: true,
       dws: { ...failed, status: 'installing' as const, error: null },
     }));
     const { emitAction, emitDwsStatus } = installDesktopBridge({
-      getConfig: vi.fn(async () => ({ ok: true, config: { profile: '', timeoutSec: 45, theme: 'system' as const, configFile: 'config.env' }, dws: failed })),
-      retryDwsInstall,
+      getProviderConfig: vi.fn(async () => ({
+        ok: true,
+        config: { providerId: 'dingtalk', profile: '', timeoutSec: 45, theme: 'system' as const, configFile: 'config.env' },
+        dws: failed,
+      })),
+      retryProviderRuntime,
     });
     const user = userEvent.setup();
     render(<App />);
@@ -2216,7 +2268,7 @@ describe('M2 三面板交互', () => {
     expect(within(dialog).getByText('自动安装失败')).toBeInTheDocument();
     expect(within(dialog).getByText('下载 dws 失败：网络中断')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: '重试安装' }));
-    await waitFor(() => expect(retryDwsInstall).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(retryProviderRuntime).toHaveBeenCalledWith('dingtalk'));
     expect(await within(dialog).findByText('正在自动安装…')).toBeInTheDocument();
     await emitDwsStatus({ ...failed, status: 'ready', version: '1.0.74', error: null });
     expect(await within(dialog).findByText('已就绪 · 应用自动安装')).toBeInTheDocument();
@@ -2225,27 +2277,29 @@ describe('M2 三面板交互', () => {
   it('桌面托盘导入缺少身份时打开配置并显示 dws 安装位置', async () => {
     state.identityMissing = true;
     let storedConfig: DesktopConfig = {
+      providerId: 'dingtalk',
       profile: '',
       timeoutSec: 45,
       theme: 'system',
       configFile: 'D:\\portable-user\\config.env',
     };
     const dws: DesktopDwsStatus = {
+      providerId: 'dingtalk',
       status: 'ready',
       source: 'managed',
       location: 'D:\\portable-user\\tools\\dws\\dws.exe',
       version: '1.2.3',
       error: null,
     };
-    const getConfig = vi.fn(async () => ({ ok: true, config: storedConfig, dws }));
-    const saveConfig = vi.fn(async (payload: Pick<DesktopConfig, 'profile' | 'timeoutSec' | 'theme'>) => {
+    const getProviderConfig = vi.fn(async () => ({ ok: true, config: storedConfig, dws }));
+    const saveProviderConfig = vi.fn(async (_providerId: string, payload: Pick<DesktopConfig, 'profile' | 'timeoutSec' | 'theme'>) => {
       storedConfig = { ...storedConfig, ...payload };
       state.identityMissing = false;
       return { ok: true, config: storedConfig, dws };
     });
     const { emitAction } = installDesktopBridge({
-      getConfig,
-      saveConfig,
+      getProviderConfig,
+      saveProviderConfig,
       pickDwFile: vi.fn(async () => ({
         ok: true,
         fileName: 'fresh.dw',
@@ -2257,7 +2311,7 @@ describe('M2 三面板交互', () => {
     await screen.findByText('任务一');
     await emitAction('import');
     const dialog = await screen.findByRole('dialog', { name: '连接配置' });
-    expect(screen.getByRole('alert')).toHaveTextContent('请先在桌面配置中填写钉钉身份 DWQ_PROFILE');
+    expect(screen.getByRole('alert')).toHaveTextContent('请先完成外部来源配置');
     expect(await within(dialog).findByText('D:\\portable-user\\tools\\dws\\dws.exe')).toBeInTheDocument();
     expect(within(dialog).getByText('已就绪 · 应用自动安装')).toBeInTheDocument();
     expect(within(dialog).queryByLabelText(/DWQ_DWS_BIN/)).not.toBeInTheDocument();
@@ -2267,7 +2321,7 @@ describe('M2 三面板交互', () => {
     await user.type(timeout, '30');
     await user.selectOptions(within(dialog).getByLabelText('界面主题'), 'dark');
     await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
-    await waitFor(() => expect(saveConfig).toHaveBeenCalledWith({
+    await waitFor(() => expect(saveProviderConfig).toHaveBeenCalledWith('dingtalk', {
       profile: 'corp-user:member-user',
       timeoutSec: 30,
       theme: 'dark',

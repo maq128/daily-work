@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { cfg, LOOPBACK, todayLocal } = require('./config');
 const dbm = require('./db');
-const collector = require('./collector');
+const collector = require('./providers/dingtalk/collector');
 
 const lines = [];
 const push = (name, ok, detail) => lines.push(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ' — ' + detail : ''}`);

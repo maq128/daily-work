@@ -10,15 +10,16 @@ export interface MediaSnapshot {
 
 export interface MessageSnapshot {
   id: string;
-  openMessageId: string;
-  openConversationId: string;
-  groupTitle: string | null;
+  providerId: string;
+  externalId: string;
+  containerId: string | null;
+  containerName: string | null;
   senderName: string | null;
-  msgTime: string | null;
-  msgType?: string | null;
+  itemTime: string | null;
+  itemType?: string | null;
   text: string | null;
   media?: MediaSnapshot[];
-  keyword: string | null;
+  locator: string | null;
   sourceValid: boolean;
   role?: string;
 }
@@ -56,26 +57,27 @@ export interface TaskSummary {
   title: string;
   status: TaskStatus;
   note: string | null;
-  source: string;
   createdAt: string;
   updatedAt: string;
   startedAt: string | null;
   finishedAt: string | null;
   openSession: { id: string; startAt: string; workDate: string } | null;
-  favoriteCleared: boolean;
-  favorLater: boolean;
+  sourceKind: 'manual' | 'external';
+  sourceProviderId: string | null;
   tags: TaskTag[];
   workLogId: string | null;
   workDate: string | null;
   cardMessage: {
     id: string;
-    openMessageId: string;
-    openConversationId: string;
-    groupTitle: string | null;
+    providerId: string;
+    externalId: string;
+    containerId: string | null;
+    containerName: string | null;
     senderName: string | null;
-    msgTime: string | null;
+    itemTime: string | null;
+    itemType?: string | null;
     text: string | null;
-    keyword: string | null;
+    locator: string | null;
     sourceValid: boolean;
   } | null;
 }
@@ -89,20 +91,35 @@ export interface TaskDetail extends TaskSummary {
 }
 
 export interface QueueItem {
-  openMessageId: string;
-  openConversationId: string;
-  groupTitle: string | null;
+  itemId: string;
+  providerId: string;
+  externalId: string;
+  containerId: string | null;
+  containerName: string | null;
   senderName: string | null;
-  msgTime: string | null;
-  msgType: string | null;
+  itemTime: string | null;
+  itemType: string | null;
   text: string | null;
   media: MediaSnapshot[];
-  keyword: string | null;
+  locator: string | null;
   firstSeenAt: string;
   degraded: { level: string; hint: string | null };
   alternatives: string[];
   suggestion: string | null;
   existingTask: { id: string; title: string | null; status: TaskStatus } | null;
+}
+
+export interface ProviderInfo {
+  id: string;
+  displayName: string;
+  enabled: boolean;
+  capabilities: string[];
+  labels: Record<string, string>;
+  status: {
+    configured: boolean;
+    healthy: boolean;
+    message: string;
+  };
 }
 
 export interface BoardResponse {

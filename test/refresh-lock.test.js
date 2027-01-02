@@ -26,17 +26,17 @@ test('并发刷新只允许一个采集任务执行', async () => {
   try {
     const responses = await Promise.all([call(), call()]);
     const statuses = responses.map((r) => r.status).sort((a, b) => a - b);
-    assert.deepEqual(statuses, [200, 409]);
-    const busy = await responses.find((r) => r.status === 409).json();
-    assert.equal(busy.error, 'REFRESH_IN_PROGRESS');
+    assert.deepEqual(statuses, [200, 200]);
+    const payloads = await Promise.all(responses.map((r) => r.json()));
+    assert.equal(payloads.some((payload) => payload.providers.some((provider) => provider.code === 'REFRESH_IN_PROGRESS')), true);
 
     const base = `http://127.0.0.1:${srv.address().port}`;
-    const go = await fetch(`${base}/go/${encodeURIComponent('msgStub==')}`, { redirect: 'manual' });
+    const go = await fetch(`${base}/handoff/dingtalk/${encodeURIComponent('msgStub==')}`, { redirect: 'manual' });
     assert.equal(go.status, 302);
     assert.equal(go.headers.get('location'), 'https://qr.dingtalk.com/action/joingroup?code=stub');
     assert.equal(go.headers.get('cache-control'), 'no-store');
     assert.equal(go.headers.get('referrer-policy'), 'no-referrer');
-    const audits = dbm.db().prepare('SELECT actor, outcome FROM go_audit ORDER BY at').all();
+    const audits = dbm.db().prepare('SELECT actor, outcome FROM provider_audit ORDER BY at').all();
     assert.equal(audits.length, 1);
     assert.equal(audits[0].actor, 'local');
     assert.equal(audits[0].outcome, 'redirect');

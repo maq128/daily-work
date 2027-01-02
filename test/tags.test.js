@@ -15,7 +15,7 @@ const tags = require('../src/tags');
 dbm.migrate();
 
 test('标签按全局顺序展示，保存时原子更新选择、新增、重排与删除', () => {
-  const task = sm.createTask({ title: '带标签任务', source: 'manual' });
+  const task = sm.createTask({ title: '带标签任务', sourceKind: 'manual' });
   tags.saveForTask(task.id, [
     { id: null, name: '后端', selected: true },
     { id: null, name: '紧急', selected: false },
@@ -26,7 +26,7 @@ test('标签按全局顺序展示，保存时原子更新选择、新增、重�
   assert.deepEqual(detail.tags.map((tag) => tag.name), ['后端', '评审']);
 
   const [backend, urgent, review] = detail.allTags;
-  const other = sm.createTask({ title: '另一个任务', source: 'manual' });
+  const other = sm.createTask({ title: '另一个任务', sourceKind: 'manual' });
   tags.saveForTask(other.id, [
     { id: backend.id, name: backend.name, selected: false },
     { id: urgent.id, name: urgent.name, selected: true },
@@ -58,10 +58,10 @@ test('标签按全局顺序展示，保存时原子更新选择、新增、重�
 
 test('A 区关键词与标签过滤跨全部状态，并返回过滤后的页签数量', () => {
   const before = sm.listTasksView({}).totalCounts;
-  const todoTask = sm.createTask({ title: '整理周报', source: 'manual' });
-  const doingTask = sm.createTask({ title: '整理代码', source: 'manual' });
-  const holdTask = sm.createTask({ title: '回复客户', note: '等待周报确认', source: 'manual' });
-  const doneTask = sm.createTask({ title: '发布版本', source: 'manual' });
+  const todoTask = sm.createTask({ title: '整理周报', sourceKind: 'manual' });
+  const doingTask = sm.createTask({ title: '整理代码', sourceKind: 'manual' });
+  const holdTask = sm.createTask({ title: '回复客户', note: '等待周报确认', sourceKind: 'manual' });
+  const doneTask = sm.createTask({ title: '发布版本', sourceKind: 'manual' });
 
   tags.saveForTask(todoTask.id, [
     { id: null, name: '紧急', selected: true },
@@ -119,7 +119,7 @@ test('A 区关键词与标签过滤跨全部状态，并返回过滤后的页签
 });
 
 test('标签名称与保存草稿校验失败时不落库', () => {
-  const task = sm.createTask({ title: '校验标签', source: 'manual' });
+  const task = sm.createTask({ title: '校验标签', sourceKind: 'manual' });
   tags.saveForTask(task.id, [{ id: null, name: '已有', selected: true }]);
   const before = tags.listTags();
 

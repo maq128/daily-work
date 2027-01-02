@@ -3,14 +3,15 @@ import { copyText, openHandoff, prepareExternalWindow } from './clipboard';
 import type { DesktopHandoffResult } from './desktop';
 
 export interface HandoffTarget {
-  openMessageId: string;
-  openConversationId: string;
-  keyword: string | null;
+  providerId: string;
+  externalId: string;
+  containerId: string | null;
+  locator: string | null;
 }
 
-const HANDOFF_TOOLTIP_BODY = '复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息';
+const HANDOFF_TOOLTIP_BODY = '复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目';
 export const HANDOFF_TOOLTIP = `${HANDOFF_TOOLTIP_BODY}。`;
-export const QUEUE_HANDOFF_TOOLTIP = `${HANDOFF_TOOLTIP}\n不修改钉钉收藏状态。`;
+export const QUEUE_HANDOFF_TOOLTIP = `${HANDOFF_TOOLTIP}\n不修改来源中的条目状态。`;
 
 function handoffFailure(result: DesktopHandoffResult, copied: boolean) {
   if (result.ok) return null;
@@ -41,11 +42,11 @@ export function useMessageHandoff(resetKey?: string | null) {
   }, [clearHandoffFeedback, resetKey]);
 
   const handoffMessage = useCallback(async (message: HandoffTarget) => {
-    const keyword = message.keyword?.trim() || '';
+    const keyword = message.locator?.trim() || '';
     if (!keyword) {
-      const result = await openHandoff(message.openMessageId, message.openConversationId);
+      const result = await openHandoff(message.providerId, message.externalId, message.containerId);
       setManualKeyword(null);
-      setHandoffErrorMessageId(message.openMessageId);
+      setHandoffErrorMessageId(message.externalId);
       setHandoffError(handoffFailure(result, false));
       return;
     }
@@ -54,13 +55,13 @@ export function useMessageHandoff(resetKey?: string | null) {
     if (!copied) {
       try { handoffWindow?.close(); } catch { /* 窗口可能已被浏览器关闭 */ }
       setManualKeyword(keyword);
-      setHandoffErrorMessageId(message.openMessageId);
+      setHandoffErrorMessageId(message.externalId);
       setHandoffError('自动复制失败，请手动复制定位词');
       return;
     }
     setManualKeyword(null);
-    const result = await openHandoff(message.openMessageId, message.openConversationId, handoffWindow);
-    setHandoffErrorMessageId(message.openMessageId);
+    const result = await openHandoff(message.providerId, message.externalId, message.containerId, handoffWindow);
+    setHandoffErrorMessageId(message.externalId);
     setHandoffError(handoffFailure(result, true));
   }, []);
 

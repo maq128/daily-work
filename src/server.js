@@ -1,7 +1,6 @@
 'use strict';
 // HTTP 服务：业务 API + 采集调度 + /go 进群链接端点（§10.1、§11.2）
 const express = require('express');
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { cfg, LOOPBACK, todayLocal } = require('./config');
@@ -9,15 +8,19 @@ const dbm = require('./db');
 const { db } = dbm;
 const sm = require('./state-machine');
 const inbox = require('./inbox');
-const collector = require('./collector');
+const providers = require('./providers/registry');
 const tags = require('./tags');
 const sync = require('./sync');
 const { resolveMedia } = require('./media');
 
 const ERROR_HINTS = {
-  DWS_NOT_FOUND: '本机未找到 dws（不在 PATH）。请按 README 安装，或设置 DWQ_DWS_BIN 指向可执行文件。',
-  DWS_BAD_OUTPUT: 'dws 输出无法解析，请执行 dws doctor 检查。',
-  DWS_TIMEOUT: 'dws 调用超时，可重试。',
+  PROVIDER_NOT_CONFIGURED: '外部来源尚未配置，请检查 Provider 配置。',
+  PROVIDER_UNAVAILABLE: '外部来源当前不可用，请检查运行环境。',
+  PROVIDER_BAD_RESPONSE: '外部来源返回了无法解析的数据。',
+  PROVIDER_TIMEOUT: '外部来源调用超时，可重试。',
+  PROVIDER_NOT_FOUND: '未知外部来源。',
+  ACKNOWLEDGE_FAILED: '标记来源条目已处理失败，任务本身已保留。',
+  HANDOFF_UNAVAILABLE: '暂时无法返回来源上下文。',
   NO_WORKDAY: '今天还没开工，先点「开工」再排入任务（FR-B5）。',
   REFRESH_IN_PROGRESS: '已有一次刷新正在进行，请稍后重试。',
 };
@@ -70,7 +73,7 @@ app.use((req, res, next) => {
     }
     if (site === 'cross-site') return res.status(403).json({ error: 'CROSS_SITE_REQUEST' });
   }
-  if (req.path.startsWith('/go/') && site && !['same-origin', 'none'].includes(site)) {
+  if (req.path.startsWith('/handoff/') && site && !['same-origin', 'none'].includes(site)) {
     return res.status(403).json({ error: 'CROSS_SITE_REQUEST' });
   }
   return next();
@@ -78,10 +81,12 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: '8mb' }));
 
 app.get('/healthz', (req, res) => res.json({
-  ok: true, tz: cfg.userTz, collector: cfg.collector,
-  profile: cfg.profile ? 'configured' : 'unset', loopback: LOOPBACK,
+  ok: true, tz: cfg.userTz, loopback: LOOPBACK,
+  providers: providers.list().map((provider) => ({ id: provider.id, enabled: provider.enabled, status: provider.status })),
   runtime: { node: process.versions.node, driver: dbm.db().driver },
 }));
+
+app.get('/api/providers', wrap((req, res) => res.json({ items: providers.list() })));
 
 // ---------- 面板 ----------
 app.get('/api/board', wrap((req, res) => {
@@ -148,37 +153,61 @@ app.get('/api/queue', wrap((req, res) => {
   const parsedOffset = Number.parseInt(req.query.offset, 10);
   const limit = Number.isFinite(parsedLimit) ? Math.min(Math.max(parsedLimit, 1), 200) : 50;
   const offset = Number.isFinite(parsedOffset) ? Math.max(parsedOffset, 0) : 0;
-  res.json({ items: inbox.queue({ limit, offset }), total: inbox.queueCount(), limit, offset });
+  const providerId = req.query.providerId ? String(req.query.providerId) : null;
+  res.json({
+    items: inbox.queue({ providerId, limit, offset }),
+    total: inbox.queueCount({ providerId }),
+    limit,
+    offset,
+  });
 }));
 
 // ---------- 任务写操作 ----------
 app.post('/api/tasks', wrapAsync(async (req, res) => {
-  const { openMessageId, title, note, enterToday = false, keepFavorite = false } = req.body || {};
-  if (!openMessageId && !(title && String(title).trim())) {
-    throw badRequest('BAD_REQUEST', '需要 openMessageId 或 title 之一');
+  const {
+    providerId,
+    externalId,
+    title,
+    note,
+    enterToday = false,
+    keepExternal = false,
+  } = req.body || {};
+  if (!externalId && !(title && String(title).trim())) {
+    throw badRequest('BAD_REQUEST', '需要外部条目或任务标题');
   }
-  if (!openMessageId) {
+  if (!externalId) {
     const out = dbm.tx(() => {
-      const task = sm.createTask({ title, note, source: 'manual' });
+      const task = sm.createTask({ title, note, sourceKind: 'manual' });
       if (enterToday) sm.enterWorkday(task.id, todayLocal());
-      return { task: sm.byId(task.id), needsFavoriteCancel: false, detail: sm.detail(task.id) };
+      return { task: sm.byId(task.id), needsAcknowledge: false, detail: sm.detail(task.id) };
     });
-    return res.json(out);
+    return res.json({ ...out, acknowledge: { attempted: false } });
   }
 
+  if (!providerId) throw badRequest('PROVIDER_REQUIRED', '外部条目缺少 providerId');
+  const provider = providers.get(providerId);
   const out = inbox.convert({
-    openMessageId, title, enterToday,
-    keepFavorite: Boolean(keepFavorite),
+    providerId,
+    externalId,
+    title,
+    enterToday,
+    keepExternal: Boolean(keepExternal),
   });
-  const msg = out.detail.messages[0] || {};
-  let favoriteCancel = { attempted: false };
-  // FR-D11：未反选保留时立即取消收藏（确认点已前移到用户的归类动作，§11.3）
-  if (out.needsFavoriteCancel) {
-    const r = await collector.cancelFavorite({ openMessageId: msg.openMessageId, openConversationId: msg.openConversationId });
-    if (r.ok) inbox.markFavoriteCleared(msg.openMessageId, true, new Date(), out.task.id);
-    favoriteCancel = { attempted: true, ok: r.ok, code: r.code || null }; // FR-D18 失败不阻塞建任务
+  let acknowledge = { attempted: false };
+  if (out.needsAcknowledge) {
+    const item = inbox.resolveItem(providerId, externalId);
+    const result = item
+      ? await provider.acknowledge({ providerId, externalId: item.external_id, containerId: item.container_id })
+      : { ok: false, code: 'EXTERNAL_ITEM_NOT_FOUND' };
+    if (result.ok) inbox.markAcknowledged(providerId, externalId, new Date());
+    acknowledge = {
+      attempted: true,
+      ok: result.ok,
+      code: result.code || null,
+      providerCode: result.providerCode || null,
+    };
   }
-  return res.json({ ...out, favoriteCancel, detail: sm.detail(out.task.id) });
+  return res.json({ ...out, acknowledge, detail: sm.detail(out.task.id) });
 }));
 
 app.patch('/api/tasks/:id', wrap((req, res) => {
@@ -208,7 +237,7 @@ app.delete('/api/tasks/:id', wrap((req, res) => {
   }
   return res.json({
     taskId: out.taskId,
-    deletedMessageIds: out.deletedMessageIds,
+    deletedItems: out.deletedItems,
     deletedMediaKeys,
     mediaCleanupFailures,
   });
@@ -226,72 +255,126 @@ app.post('/api/workday/open', wrap((req, res) => res.json(sm.openWorkday(todayLo
 app.delete('/api/work-logs/:id', wrap((req, res) => res.json(sm.deleteWorkLog(req.params.id))));
 
 // ---------- 收件箱 ----------
-app.post('/api/queue/ignore', wrap((req, res) => res.json(inbox.ignore(String((req.body || {}).openMessageId || '')))));
+app.post('/api/queue/ignore', wrap((req, res) => {
+  const body = req.body || {};
+  return res.json(inbox.ignore(String(body.providerId || ''), String(body.externalId || '')));
+}));
 
-let refreshInFlight = null;
-app.post('/api/queue/refresh', wrapAsync(async (req, res) => {
-  if (refreshInFlight) throw Object.assign(new Error('已有刷新正在进行'), { code: 'REFRESH_IN_PROGRESS', http: 409 });
+const refreshInFlight = new Map();
+
+async function syncProvider(provider) {
+  if (refreshInFlight.has(provider.id)) {
+    return { providerId: provider.id, ok: false, code: 'REFRESH_IN_PROGRESS' };
+  }
   const job = (async () => {
-    const fetched = await collector.fetchInbox();
-    if (!fetched.ok) throw badRequest(fetched.code || 'COLLECT_FAILED');
-    const ingest = inbox.ingestBundle({
-      favorites: fetched.favorites, messages: fetched.messages, conversations: fetched.conversations,
-      invalidMessageIds: fetched.invalidMessageIds || [],
-      paging: fetched.paging, full: fetched.full, bundleId: `pull-${Date.now()}`,
-    });
-    return { ingest, queue: inbox.queue({ limit: 50 }), queueCount: inbox.queueCount(), hint: fetched.hint || null };
+    try {
+      const fetched = await provider.syncInbox();
+      if (!fetched.ok) {
+        db().prepare(
+          `INSERT INTO provider_sync_state (provider_id, last_error)
+           VALUES (?, ?) ON CONFLICT(provider_id) DO UPDATE SET last_error = excluded.last_error`
+        ).run(provider.id, fetched.code || 'PROVIDER_UNAVAILABLE');
+        return {
+          providerId: provider.id,
+          ok: false,
+          code: fetched.code || 'PROVIDER_UNAVAILABLE',
+          hint: fetched.hint || null,
+        };
+      }
+      const at = new Date();
+      const ingest = inbox.ingestBundle({
+        providerId: provider.id,
+        ...fetched.bundle,
+        bundleId: `${provider.id}-${at.getTime()}`,
+        at,
+      });
+      db().prepare(
+        `INSERT INTO provider_sync_state (provider_id, last_sync_at, last_error, full_sync_at)
+         VALUES (?, ?, NULL, ?)
+         ON CONFLICT(provider_id) DO UPDATE SET
+           last_sync_at = excluded.last_sync_at,
+           last_error = NULL,
+           full_sync_at = CASE WHEN excluded.full_sync_at IS NOT NULL THEN excluded.full_sync_at ELSE provider_sync_state.full_sync_at END`
+      ).run(provider.id, at.toISOString(), fetched.bundle.full ? at.toISOString() : null);
+      return { providerId: provider.id, ok: true, ingest, hint: fetched.hint || null };
+    } catch (error) {
+      const code = error && error.code ? String(error.code) : 'PROVIDER_UNAVAILABLE';
+      db().prepare(
+        `INSERT INTO provider_sync_state (provider_id, last_error)
+         VALUES (?, ?) ON CONFLICT(provider_id) DO UPDATE SET last_error = excluded.last_error`
+      ).run(provider.id, code);
+      return { providerId: provider.id, ok: false, code, hint: error && error.message ? error.message : null };
+    }
   })();
-  refreshInFlight = job;
-  try { return res.json(await job); } finally { if (refreshInFlight === job) refreshInFlight = null; }
+  refreshInFlight.set(provider.id, job);
+  try {
+    return await job;
+  } finally {
+    if (refreshInFlight.get(provider.id) === job) refreshInFlight.delete(provider.id);
+  }
+}
+
+app.post('/api/queue/refresh', wrapAsync(async (req, res) => {
+  const providerId = req.body && req.body.providerId ? String(req.body.providerId) : null;
+  const selected = providerId ? [providers.get(providerId)] : providers.enabled();
+  const results = await Promise.all(selected.map((provider) => syncProvider(provider)));
+  if (providerId && results.length === 1 && !results[0].ok && results[0].code === 'REFRESH_IN_PROGRESS') {
+    return res.status(409).json({ error: 'REFRESH_IN_PROGRESS', hint: '已有一次刷新正在进行，请稍后重试。' });
+  }
+  return res.json({
+    providers: results,
+    queue: inbox.queue({ limit: 50 }),
+    queueCount: inbox.queueCount(),
+  });
 }));
 
 // ---------- 回跳 ----------
-app.post('/api/tasks/:taskId/messages', wrapAsync(async (req, res) => {
+app.post('/api/tasks/:taskId/items', wrapAsync(async (req, res) => {
   const body = req.body || {};
-  const detail = inbox.addTaskMessage(req.params.taskId, body);
-  let favoriteCancel = { attempted: false };
-  if (body.cancelFavorite === true && body.messageId) {
-    const attached = detail.messages.find((message) => (
-      message.id === body.messageId || message.openMessageId === body.messageId
-    ));
-    const result = attached
-      ? await collector.cancelFavorite({
-        openMessageId: attached.openMessageId,
-        openConversationId: attached.openConversationId,
-      })
-      : { ok: false, code: 'MESSAGE_NOT_FOUND' };
-    if (result.ok && attached) {
-      inbox.markFavoriteCleared(attached.openMessageId, true, new Date(), req.params.taskId);
+  const detail = inbox.addTaskItem(req.params.taskId, {
+    providerId: body.providerId || null,
+    externalId: body.externalId || null,
+    itemId: body.itemId || null,
+    role: body.role || 'context',
+  });
+  let acknowledge = { attempted: false };
+  if (body.acknowledge === true && body.providerId && body.externalId) {
+    const provider = providers.get(body.providerId);
+    const item = inbox.resolveItem(body.providerId, body.externalId);
+    const result = item
+      ? await provider.acknowledge({ providerId: provider.id, externalId: item.external_id, containerId: item.container_id })
+      : { ok: false, code: 'EXTERNAL_ITEM_NOT_FOUND' };
+    if (result.ok) {
+      inbox.markAcknowledged(body.providerId, body.externalId, new Date());
     }
-    favoriteCancel = { attempted: true, ok: result.ok, code: result.code || null };
+    acknowledge = {
+      attempted: true,
+      ok: result.ok,
+      code: result.code || null,
+      providerCode: result.providerCode || null,
+    };
   }
-  return res.json({ detail: sm.detail(req.params.taskId), favoriteCancel });
+  return res.json({ detail: sm.detail(req.params.taskId), acknowledge });
 }));
 
-// 短时效入群链接，服务端换取、只在需要时生成（§11.2）
-app.get('/go/:messageId', wrapAsync(async (req, res) => {
-  const cm = db().prepare('SELECT * FROM chat_message WHERE open_message_id = ? OR id = ?')
-    .get(req.params.messageId, req.params.messageId);
-  if (!cm) throw badRequest('MESSAGE_NOT_FOUND');
-  const audit = (outcome) => db().prepare(
-    'INSERT INTO go_audit (id, at, message_id, actor, outcome) VALUES (?, ?, ?, ?, ?)'
-  ).run(crypto.randomUUID(), nowIso(), cm.id, 'local', String(outcome).slice(0, 60));
-  const r = await collector.runAsync(['chat', '+chat-invite-url', '--group', cm.open_conversation_id, '--expires-seconds', '120']);
-  if (!r.ok) {
-    audit(r.code || 'DWS_FAILED');
+app.get('/handoff/:providerId/:externalId', wrapAsync(async (req, res) => {
+  const provider = providers.get(req.params.providerId);
+  const item = inbox.resolveItem(provider.id, req.params.externalId);
+  if (!item) throw badRequest('EXTERNAL_ITEM_NOT_FOUND', '外部条目不存在');
+  const result = await provider.handoff({
+    providerId: provider.id,
+    externalId: item.external_id,
+    containerId: item.container_id,
+    locator: item.locator,
+  });
+  if (!result.ok) {
     return res.status(502).type('html').send(
-      `<p>无法生成进群链接（${escapeHtml(r.code)}）。请改用：钉钉收藏面板点开，或复制定位词 <b>${escapeHtml(cm.jump_keyword || '')}</b> 后在群内搜索。</p>`
+      `<p>${escapeHtml(result.message || '暂时无法返回来源上下文')} 定位信息：<b>${escapeHtml(item.locator || '')}</b></p>`
     );
   }
-  const url = (r.data.result && r.data.result.inviteUrl) || (r.data.data && r.data.data.inviteUrl) || '';
-  if (!/^https:\/\/qr\.dingtalk\.com\/action\/joingroup\?/.test(url)) {
-    audit('DWS_BAD_OUTPUT');
-    throw badRequest('DWS_BAD_OUTPUT');
-  }
-  audit('redirect');
   res.set('Referrer-Policy', 'no-referrer');
   res.set('Cache-Control', 'no-store');
-  return res.redirect(302, url);
+  return res.redirect(302, result.url);
 }));
 
 // ---------- 偏好 ----------
@@ -311,19 +394,18 @@ app.put('/api/prefs', wrap((req, res) => {
 }));
 
 app.get('/api/doctor', wrap((req, res) => {
-  const runtime = collector.spawnInfo();
   return res.json({
-  runtime: { found: runtime.found, binKind: runtime.binKind, mode: runtime.mode || null, win32: runtime.win32 },
   db: dbm.integrityCheck(), config: {
-    collector: cfg.collector, tz: cfg.userTz, port: cfg.port, host: cfg.host, loopback: LOOPBACK,
+    tz: cfg.userTz, port: cfg.port, host: cfg.host, loopback: LOOPBACK,
   },
+  providers: providers.list(),
   });
 }));
 
 if (fs.existsSync(path.join(WEB_DIST, 'index.html'))) {
   app.use(express.static(WEB_DIST, { index: false }));
   app.use((req, res, next) => {
-    if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/go/') || req.path === '/healthz') {
+    if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/handoff/') || req.path === '/healthz') {
       return next();
     }
     res.set('Cache-Control', 'no-cache');
@@ -346,7 +428,7 @@ function start({ port = cfg.port, installSignalHandlers = true } = {}) {
     const kf = keywordBackfill.skipped ? '' : `  keyword 回填 ${keywordBackfill.changed}/${keywordBackfill.scanned} 行`;
     const ef = enrollBackfill.skipped ? '' : `  处理中任务补入今天 ${enrollBackfill.inserted}/${enrollBackfill.scanned} 行`;
     const mf = mediaBackfill.skipped ? '' : `  snapshot_media 去重 ${mediaBackfill.changed}/${mediaBackfill.scanned} 行`;
-    process.stdout.write(`daily-work listening on http://${cfg.host}:${actualPort}  tz=${cfg.userTz}  collector=${cfg.collector}${bf}${kf}${ef}${mf}\n`);
+    process.stdout.write(`daily-work listening on http://${cfg.host}:${actualPort}  tz=${cfg.userTz}${bf}${kf}${ef}${mf}\n`);
   });
   const shutdown = () => server.close(() => { dbm.close(); process.exit(0); });
   if (installSignalHandlers) {

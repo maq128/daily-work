@@ -32,8 +32,11 @@ test('桌面运行时读取用户配置并以随机回环端口启动和关闭',
   assert.equal(response.status, 200);
   const health = await response.json();
   assert.equal(health.ok, true);
-  assert.equal(health.profile, 'configured');
-  await backend.close(server);
-  assert.equal(server.listening, false);
-  fs.rmSync(tmp, { recursive: true, force: true });
+  assert.equal(health.providers.some((provider) => provider.id === 'dingtalk'), true);
+  try {
+    await backend.close(server);
+    assert.equal(server.listening, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

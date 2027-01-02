@@ -37,7 +37,7 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
 
   const h = await get('/healthz');
   assert.equal(h.ok, true);
-  assert.equal(h.collector, 'dws-cli');
+  assert.equal(h.providers.some((provider) => provider.id === 'dingtalk'), true);
   ok('healthz');
 
   // 驱动自检：better-sqlite3 优先，node:sqlite 兼容回退
@@ -48,25 +48,25 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
 
   const ing = await send('/api/queue/refresh', {});
   assert.equal(ing.status, 200, JSON.stringify(ing.json));
-  assert.equal(ing.json.ingest.read, 1);
-  assert.equal(ing.json.ingest.incomplete, false);
+  assert.equal(ing.json.providers[0].ingest.read, 1);
+  assert.equal(ing.json.providers[0].ingest.incomplete, false);
   ok('refresh → dws 采集 → 快照入库');
 
   const q = (await get('/api/board')).queue;
   assert.equal(q.length, 1);
-  assert.equal(q[0].keyword, 'stub demo stub marker 待办内容', '定位词应直接来自正文清洗');
+  assert.equal(q[0].locator, 'stub demo stub marker 待办内容', '定位词应直接来自正文清洗');
   ok('定位词简单清洗');
   assert.equal(q[0].degraded.level, 'ok');
   assert.ok(Array.isArray(q[0].alternatives));
-  assert.equal(q[0].groupTitle, 'demo-tool');
+  assert.equal(q[0].containerName, 'demo-tool');
   ok('queue + 群名 + degraded');
 
-  const c1 = await send('/api/tasks', { openMessageId: 'msgStub==', enterToday: false });
-  assert.equal(c1.json.needsFavoriteCancel, true, JSON.stringify(c1.json));
-  const c1State = JSON.stringify({ cancel: c1.json.favoriteCancel, cleared: c1.json.detail.favoriteCleared });
-  assert.equal(c1.json.favoriteCancel.attempted, true, c1State);
-  assert.equal(c1.json.favoriteCancel.ok, true, c1State);
-  assert.equal(c1.json.detail.favoriteCleared, true, c1State);
+  const c1 = await send('/api/tasks', {
+    providerId: 'dingtalk', externalId: 'msgStub==', enterToday: false,
+  });
+  assert.equal(c1.json.needsAcknowledge, true, JSON.stringify(c1.json));
+  assert.equal(c1.json.acknowledge.attempted, true);
+  assert.equal(c1.json.acknowledge.ok, true);
   ok('convert → 任务 + 消息快照 + 取消收藏');
 
   assert.equal((await get('/api/board')).queue.length, 0, '已转换条目退出队列');
@@ -91,33 +91,32 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
   ok('PATCH status → 配对时段');
 
   const manual = await send('/api/tasks', { title: '纯文本任务', note: '无消息引用' });
-  assert.equal(manual.json.task.source, 'manual');
+  assert.equal(manual.json.task.source_kind, 'manual');
   assert.equal((await get('/api/tasks/' + manual.json.task.id)).messages.length, 0);
   ok('手动纯文本任务（0..N 下界为 0）');
 
   const deleteMediaKey = 'c'.repeat(64) + '.bin';
   inbox.ingestBundle({
-    favorites: [{ openMessageId: 'msgAttach==', openConversationId: 'cidAttach==', tagCode: 'assetCateTagUntagged' }],
-    messages: [{
-      openMessageId: 'msgAttach==', openConversationId: 'cidAttach==', senderName: '成员丙',
-      msgTime: '2026-12-20T09:00:00.000Z', msgType: 'text', text: 'stub attach target',
+    providerId: 'dingtalk',
+    items: [{
+      externalId: 'msgAttach==', containerId: 'cidAttach==', containerName: 'demo-tool', senderName: '成员丙',
+      itemTime: '2026-12-20T09:00:00.000Z', itemType: 'text', text: 'stub attach target',
       media: [{ mediaId: 'media-delete', type: 'file', key: deleteMediaKey, sha256: 'c'.repeat(64), size: 3 }],
     }],
-    conversations: [{ openConversationId: 'cidAttach==', title: 'demo-tool', corpId: 'demoOrg' }],
+    containers: [{ externalId: 'cidAttach==', title: 'demo-tool', metadata: { corpId: 'demoOrg' } }],
     paging: { complete: true, hasMore: false, stopReason: 'source_complete', failures: [] },
     full: true, bundleId: 'attach-smoke',
   });
   const mediaFile = path.join(cfg.mediaDir, deleteMediaKey);
   fs.writeFileSync(mediaFile, 'bin');
-  const attached = await send('/api/tasks/' + manual.json.task.id + '/messages', {
-    messageId: 'msgAttach==', role: 'context', cancelFavorite: true,
+  const attached = await send('/api/tasks/' + manual.json.task.id + '/items', {
+    providerId: 'dingtalk', externalId: 'msgAttach==', role: 'context', acknowledge: true,
   });
   assert.equal(attached.status, 200, JSON.stringify(attached.json));
-  assert.equal(attached.json.favoriteCancel.attempted, true);
-  assert.equal(attached.json.favoriteCancel.ok, true);
+  assert.equal(attached.json.acknowledge.attempted, true);
+  assert.equal(attached.json.acknowledge.ok, true);
   assert.equal(attached.json.detail.messages.length, 1);
-  assert.equal(attached.json.detail.favoriteCleared, true);
-  assert.equal((await get('/api/board')).queue.some((item) => item.openMessageId === 'msgAttach=='), false);
+  assert.equal((await get('/api/board')).queue.some((item) => item.externalId === 'msgAttach=='), false);
   ok('attach → 追加关联 + 取消收藏');
 
   const wrongDelete = await send('/api/tasks/' + manual.json.task.id, { confirmTitle: '错误标题' }, 'DELETE');
@@ -125,7 +124,7 @@ const ok = (name) => { passed.push(name); console.log('PASS', name); };
   assert.equal(wrongDelete.json.error, 'CONFIRM_MISMATCH');
   const deleted = await send('/api/tasks/' + manual.json.task.id, { confirmTitle: '纯文本任务' }, 'DELETE');
   assert.equal(deleted.status, 200, JSON.stringify(deleted.json));
-  assert.ok(deleted.json.deletedMessageIds.includes('msgAttach=='));
+  assert.ok(deleted.json.deletedItems.some((item) => item.externalId === 'msgAttach=='));
   assert.ok(deleted.json.deletedMediaKeys.includes(deleteMediaKey));
   assert.deepEqual(deleted.json.mediaCleanupFailures, []);
   assert.equal(fs.existsSync(mediaFile), false, '无引用媒体文件应被彻底删除');

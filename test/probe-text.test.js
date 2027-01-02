@@ -4,7 +4,7 @@
 // 0.2.5：桩改为跨平台（POSIX sh / Windows .cmd + node），Windows 上也真正执行，不再 skip
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const collector = require('../src/collector');
+const collector = require('../src/providers/dingtalk/collector');
 const { parseVersion, parseDoctorCounts, classifyShellFailure } = collector;
 const { cfg } = require('../src/config');
 const { makeStub, cleanup } = require('../testtools/stub');

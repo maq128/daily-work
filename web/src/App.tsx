@@ -15,6 +15,7 @@ import { formatWeekdayLabel, STATUS_ORDER } from './format';
 import type { TaskTagDraft } from './TaskTags';
 import type {
   BoardResponse,
+  ProviderInfo,
   SyncImportPlan,
   TaskDetail,
   TaskStatus,
@@ -72,6 +73,7 @@ export default function App() {
   const [filter, setFilter] = useState('');
   const [board, setBoard] = useState<BoardResponse | null>(null);
   const [workdays, setWorkdays] = useState<WorkdayGroup[]>([]);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [taskCounts, setTaskCounts] = useState<Partial<Record<TaskStatus, number>>>({});
   const [totalTaskCounts, setTotalTaskCounts] = useState<Partial<Record<TaskStatus, number>>>({});
@@ -147,7 +149,7 @@ export default function App() {
     setDesktopConfigOpen(true);
     setDesktopConfigError(null);
     try {
-      const result = await window.dailyWorkDesktop.getConfig();
+      const result = await window.dailyWorkDesktop.getProviderConfig('dingtalk');
       if (!result.ok || !result.config) {
         setDesktopConfigError(result.error || '读取桌面配置失败');
         return;
@@ -161,7 +163,9 @@ export default function App() {
 
   useEffect(() => {
     if (!window.dailyWorkDesktop) return;
-    window.dailyWorkDesktop.onDwsStatus((status) => setDesktopDws(status));
+    window.dailyWorkDesktop.onProviderStatus((status) => {
+      if (status.providerId === 'dingtalk') setDesktopDws(status);
+    });
   }, [openDesktopConfig]);
 
   useEffect(() => () => {
@@ -175,7 +179,7 @@ export default function App() {
     setDesktopConfigSaving(true);
     setDesktopConfigError(null);
     try {
-      const result = await window.dailyWorkDesktop.saveConfig({
+      const result = await window.dailyWorkDesktop.saveProviderConfig('dingtalk', {
         profile: desktopConfigDraft.profile.trim(),
         timeoutSec: Number(desktopConfigDraft.timeoutSec),
         theme: desktopConfigDraft.theme,
@@ -201,7 +205,7 @@ export default function App() {
     setDwsRetrying(true);
     setDesktopConfigError(null);
     try {
-      const result = await window.dailyWorkDesktop.retryDwsInstall();
+      const result = await window.dailyWorkDesktop.retryProviderRuntime('dingtalk');
       if (!result.ok) {
         setDesktopConfigError(result.error || '重试安装 dws 失败');
         return;
@@ -222,6 +226,15 @@ export default function App() {
         const next = current.filter((id) => result.items.some((tag) => tag.id === id));
         return next.length === current.length ? current : next;
       });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    }
+  }, []);
+
+  const loadProviders = useCallback(async () => {
+    try {
+      const result = await api.providers();
+      setProviders(result.items);
     } catch (reason) {
       setError(errorMessage(reason));
     }
@@ -283,6 +296,10 @@ export default function App() {
   useEffect(() => {
     void loadTags();
   }, [loadTags]);
+
+  useEffect(() => {
+    void loadProviders();
+  }, [loadProviders]);
 
   useEffect(() => {
     void loadOverview();
@@ -429,27 +446,33 @@ export default function App() {
     return Boolean(result);
   };
 
-  const attachMessage = async (messageId: string) => {
+  const attachMessage = async (providerId: string, externalId: string) => {
     const taskId = detail?.id;
     if (!taskId) return;
-    const result = await runAction(`attach:${taskId}:${messageId}`, async () => {
-      const attached = await api.addTaskMessage(taskId, messageId, true);
+    const result = await runAction(`attach:${taskId}:${providerId}:${externalId}`, async () => {
+      const attached = await api.addTaskItem(taskId, {
+        providerId,
+        externalId,
+        role: 'context',
+        acknowledge: true,
+      });
       setDetail(attached.detail);
       await Promise.all([loadOverview(), loadTasks()]);
       return attached;
     });
-    if (result?.favoriteCancel?.attempted && !result.favoriteCancel.ok) {
-      setError(`消息已关联到当前任务，但取消钉钉收藏失败（${result.favoriteCancel.code || '未知原因'}）。可稍后在钉钉中手动取消收藏。`);
+    if (result?.acknowledge?.attempted && !result.acknowledge.ok) {
+      setError(`来源条目已关联到当前任务，但标记来源状态失败（${result.acknowledge.code || '未知原因'}）。可稍后在来源中手动处理。`);
     }
   };
 
   const convertQueueItem = async (payload: {
-    openMessageId: string;
+    providerId: string;
+    externalId: string;
     title?: string;
     enterToday?: boolean;
-    keepFavorite?: boolean;
+    keepExternal?: boolean;
   }) => {
-    const result = await runAction(`convert:${payload.openMessageId}`, async () => {
+    const result = await runAction(`convert:${payload.providerId}:${payload.externalId}`, async () => {
       const result = await api.createTask(payload);
       setActiveStatus('todo');
       setFocusTaskId(result.task.id);
@@ -460,15 +483,15 @@ export default function App() {
       }
       return result;
     });
-    if (result?.favoriteCancel?.attempted && !result.favoriteCancel.ok) {
-      setError(`任务已创建，但取消钉钉收藏失败（${result.favoriteCancel.code || '未知原因'}）。可稍后在钉钉中手动取消收藏。`);
+    if (result?.acknowledge?.attempted && !result.acknowledge.ok) {
+      setError(`任务已创建，但标记来源状态失败（${result.acknowledge.code || '未知原因'}）。可稍后在来源中手动处理。`);
     }
     return result?.task.id ?? null;
   };
 
-  const ignoreQueueItem = async (openMessageId: string) => {
-    await runAction(`ignore:${openMessageId}`, async () => {
-      await api.ignoreQueue(openMessageId);
+  const ignoreQueueItem = async (providerId: string, externalId: string) => {
+    await runAction(`ignore:${providerId}:${externalId}`, async () => {
+      await api.ignoreQueue(providerId, externalId);
       await loadOverview();
     });
   };
@@ -559,12 +582,16 @@ export default function App() {
     };
   }, [checkDayRollover]);
 
-  const syncQueue = async () => {
+  const syncQueue = async (providerId: string) => {
     setSyncing(true);
     try {
-      const result = await api.refreshQueue();
+      const result = await api.refreshQueue(providerId);
       await refreshAll();
-      if (result.ingest.incomplete) setError('采集结果可能不完整，请检查 dws 输出与队列状态。');
+      const failures = result.providers.filter((provider) => !provider.ok);
+      const incomplete = result.providers.some((provider) => provider.ingest?.incomplete);
+      if (failures.length) {
+        setError(`部分来源同步失败：${failures.map((provider) => `${provider.providerId}（${provider.code || '未知原因'}）`).join('、')}`);
+      } else if (incomplete) setError('采集结果可能不完整，请检查来源输出与队列状态。');
       else setError(null);
     } catch (reason) {
       setError(errorMessage(reason));
@@ -614,8 +641,8 @@ export default function App() {
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
       setSyncNotice(`已导出 ${filename}。`);
     } catch (reason) {
-      if (reason instanceof ApiError && reason.code === 'IDENTITY_NOT_CONFIGURED') {
-        setError('导出失败：请先在桌面配置中填写钉钉身份 DWQ_PROFILE。');
+      if (reason instanceof ApiError && reason.code === 'PROVIDER_NOT_CONFIGURED') {
+        setError('导出失败：请先完成外部来源配置。');
         await openDesktopConfig();
       } else {
         setError(`导出失败：${errorMessage(reason)}`);
@@ -646,8 +673,8 @@ export default function App() {
         plan.mode === 'seed' ? '已导入 .dw 文件作为初始数据' : '已完成交替同步导入',
       );
     } catch (reason) {
-      if (reason instanceof ApiError && reason.code === 'IDENTITY_NOT_CONFIGURED') {
-        setError('导入失败：请先在桌面配置中填写钉钉身份 DWQ_PROFILE。');
+      if (reason instanceof ApiError && reason.code === 'PROVIDER_NOT_CONFIGURED') {
+        setError('导入失败：请先完成外部来源配置。');
         await openDesktopConfig();
       } else {
         setError(`导入失败：${errorMessage(reason)}`);
@@ -816,25 +843,31 @@ export default function App() {
             <span className="new-task-label">{manualOpen ? '收起' : '新建任务'}</span>
             <span className="new-task-plus" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            className={`sync-button ${syncing ? 'syncing' : ''}`}
-            aria-busy={syncing}
-            onClick={() => void syncQueue()}
-            disabled={syncing || refreshing}
-          >
+          {(providers.filter((provider) => provider.enabled && provider.capabilities.includes('sync')).length
+            ? providers.filter((provider) => provider.enabled && provider.capabilities.includes('sync'))
+            : [{ id: 'dingtalk', displayName: '钉钉', labels: { sync: '同步钉钉收藏' } }]
+          ).map((provider) => (
+            <button
+              key={provider.id}
+              type="button"
+              className={`sync-button ${syncing ? 'syncing' : ''}`}
+              aria-busy={syncing}
+              onClick={() => void syncQueue(provider.id)}
+              disabled={syncing || refreshing}
+            >
             <span className="sync-button-label">
-              {syncing ? '同步中…' : '同步钉钉收藏'}
+              {syncing ? '同步中…' : provider.labels?.sync || `同步${provider.displayName}`}
             </span>
-            <span className="sync-button-icon" aria-hidden="true">
-              <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-                <path d="M13.2 6.1A5.5 5.5 0 0 0 3.3 4.8" />
-                <path d="M3.3 2.5v2.8h2.8" />
-                <path d="M2.8 9.9A5.5 5.5 0 0 0 12.7 11.2" />
-                <path d="M12.7 13.5v-2.8h-2.8" />
-              </svg>
-            </span>
-          </button>
+              <span className="sync-button-icon" aria-hidden="true">
+                <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                  <path d="M13.2 6.1A5.5 5.5 0 0 0 3.3 4.8" />
+                  <path d="M3.3 2.5v2.8h2.8" />
+                  <path d="M2.8 9.9A5.5 5.5 0 0 0 12.7 11.2" />
+                  <path d="M12.7 13.5v-2.8h-2.8" />
+                </svg>
+              </span>
+            </button>
+          ))}
         </div>
       </header>
 
@@ -890,6 +923,7 @@ export default function App() {
           doneOpenMonths={doneOpenMonths}
           queue={board?.queue ?? []}
           queueCount={board?.queueCount ?? 0}
+          providers={providers}
           currentTaskId={detail?.id ?? null}
           loading={loadingTasks}
           actionBusy={actionBusy}
@@ -902,8 +936,8 @@ export default function App() {
           onToggleDoneMonth={(month) => void toggleDoneMonth(month)}
           onSelectTask={(id) => void selectTask(id)}
           onConvert={(payload) => convertQueueItem(payload)}
-          onIgnore={(id) => void ignoreQueueItem(id)}
-          onAttachToCurrentTask={(openMessageId) => void attachMessage(openMessageId)}
+          onIgnore={(providerId, externalId) => void ignoreQueueItem(providerId, externalId)}
+          onAttachToCurrentTask={(providerId, externalId) => void attachMessage(providerId, externalId)}
           onShowExistingTask={(taskId, status) => void selectTaskFromB(taskId, status)}
           manualOpen={manualOpen}
           onManualOpenChange={setManualOpen}
@@ -923,6 +957,7 @@ export default function App() {
             loading={loadingDetail}
             actionBusy={actionBusy}
             hasWorkday={Boolean(board?.hasWorkday)}
+            providers={providers}
             onUpdateTask={updateTask}
             onSaveTaskTags={saveTaskTags}
             onEnterToday={enterToday}

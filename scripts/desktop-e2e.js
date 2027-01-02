@@ -76,7 +76,7 @@ async function main() {
     assert.match(saved, /DWQ_TIMEOUT=30/);
     assert.match(saved, /DWQ_THEME=dark/);
     assert.doesNotMatch(saved, /^DWQ_DWS_BIN=/m);
-    const runtime = await page.evaluate(() => window.dailyWorkDesktop.getConfig());
+    const runtime = await page.evaluate(() => window.dailyWorkDesktop.getProviderConfig('dingtalk'));
     assert.equal(runtime.ok, true);
     assert.equal(runtime.config.profile, 'desktop-e2e-corp:desktop-e2e-user');
     assert.equal(runtime.config.timeoutSec, 30);
@@ -89,7 +89,7 @@ async function main() {
     assert.equal(theme.theme, 'dark');
     assert.equal(theme.resolvedTheme, 'dark');
 
-    const handoff = await page.evaluate(() => window.dailyWorkDesktop.openMessage('desktop-e2e-message'));
+    const handoff = await page.evaluate(() => window.dailyWorkDesktop.openSource('dingtalk', 'desktop-e2e-message'));
     assert.equal(handoff.ok, false);
     assert.ok(['DINGTALK_NOT_INSTALLED', 'HANDOFF_FAILED'].includes(handoff.reason), JSON.stringify(handoff));
 

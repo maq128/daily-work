@@ -87,7 +87,7 @@ async function openDingTalkHandoff({
   if (!backendPort) return { ok: false, reason: 'HANDOFF_FAILED' };
   try {
     const response = await fetchImpl(
-      `http://127.0.0.1:${backendPort}/go/${encodeURIComponent(openMessageId)}`,
+      `http://127.0.0.1:${backendPort}/handoff/dingtalk/${encodeURIComponent(openMessageId)}`,
       { redirect: 'manual' },
     );
     const inviteUrl = response.headers && typeof response.headers.get === 'function'

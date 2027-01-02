@@ -5,15 +5,15 @@ const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { cfg, localDateStr, wallToIso } = require('./config');
-const { persistMediaList, dedupeMediaList } = require('./media');
+const { cfg, localDateStr, wallToIso } = require('../../config');
+const { persistMediaList, dedupeMediaList } = require('../../media');
 
 const PAGE_SIZE_MAX = 30;   // §10.2
 const MGET_MAX = 50;        // §10.2
 
 // 命令解析与 spawn 计划见 ./binres（0.2.6：不再靠 stderr 文案猜"命令不存在"，
 // 中文 Windows 的 OEM 码页输出会让 utf8 解码变成乱码，正则形同虚设）
-const { resolveBin, resolveSpawnPlan, buildShellCommand, argsShellSafe } = require('./binres');
+const { resolveBin, resolveSpawnPlan, buildShellCommand, argsShellSafe } = require('../../binres');
 
 // shell 结果仍带文本线索时的次级分类（主判定已靠 resolveBin 前置完成）
 const NOT_FOUND_HINT = /不是内部或外部命令|not recognized as an internal or external command|command not found|系统找不到指定的文件|cannot find the (file|path)/i;

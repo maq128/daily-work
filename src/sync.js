@@ -6,26 +6,26 @@ const { cfg } = require('./config');
 const dbm = require('./db');
 const { resolveMedia, sha256File } = require('./media');
 const { createDw, readDw } = require('./dw-archive');
+const providers = require('./providers/registry');
 
 const FORMAT = 'daily-work-dw';
-const FORMAT_VERSION = 1;
-const IDENTITY_DOMAIN = 'daily-work:dw-identity:v1\0';
+const FORMAT_VERSION = 2;
 
 const TABLES = {
   workday: ['id', 'work_date', 'open_at', 'close_at'],
-  task: ['id', 'title', 'status', 'note', 'source', 'favorite_cleared', 'favor_later', 'created_at', 'updated_at'],
+  task: ['id', 'title', 'status', 'note', 'source_kind', 'source_provider_id', 'created_at', 'updated_at'],
   tag: ['id', 'name', 'position', 'created_at'],
   task_tag: ['task_id', 'tag_id'],
-  chat_message: ['id', 'open_message_id', 'open_conversation_id', 'group_title', 'sender_name', 'sender_id',
-    'msg_time', 'msg_type', 'snapshot_text', 'snapshot_media', 'jump_keyword', 'source_valid', 'fetched_at', 'degraded'],
-  task_message: ['task_id', 'message_id', 'role', 'keyword_override', 'added_at'],
+  external_item: ['id', 'provider_id', 'external_id', 'container_id', 'container_name', 'sender_name', 'sender_id',
+    'item_time', 'item_type', 'text', 'media', 'locator', 'degraded', 'source_valid', 'fetched_at'],
+  task_external_item: ['task_id', 'item_id', 'role', 'added_at'],
   work_log: ['id', 'task_id', 'work_date', 'created_at'],
   session: ['id', 'task_id', 'start_at', 'end_at', 'zero_length', 'created_at', 'work_date', 'close_reason'],
   status_history: ['id', 'task_id', 'from_status', 'to_status', 'reason', 'at'],
 };
 
-const DELETE_ORDER = ['task_message', 'status_history', 'session', 'work_log', 'task_tag', 'task', 'tag', 'workday'];
-const INSERT_ORDER = ['workday', 'tag', 'task', 'chat_message', 'task_message', 'task_tag', 'work_log', 'session', 'status_history'];
+const DELETE_ORDER = ['task_external_item', 'status_history', 'session', 'work_log', 'task_tag', 'task', 'tag', 'workday'];
+const INSERT_ORDER = ['workday', 'tag', 'task', 'external_item', 'task_external_item', 'task_tag', 'work_log', 'session', 'status_history'];
 
 function fail(code, message, http = 400) {
   throw Object.assign(new Error(message || code), { code, http });
@@ -49,10 +49,14 @@ function currentSchemaVersion() {
   return row ? row.value : null;
 }
 
-function identityFingerprint() {
-  const profile = String(cfg.profile || '').trim();
-  if (!profile) fail('IDENTITY_NOT_CONFIGURED', '未配置钉钉身份 DWQ_PROFILE，不能导出或导入 .dw', 409);
-  return sha256Text(IDENTITY_DOMAIN + profile);
+function providerIdentities() {
+  const identities = {};
+  for (const provider of providers.enabled()) {
+    if (typeof provider.identityFingerprint === 'function') {
+      identities[provider.id] = provider.identityFingerprint();
+    }
+  }
+  return identities;
 }
 
 function safeMediaJson(value) {
@@ -66,7 +70,7 @@ function safeMediaJson(value) {
 }
 
 function rowMediaKeys(row) {
-  return safeMediaJson(row.snapshot_media)
+  return safeMediaJson(row.media)
     .map((item) => item && typeof item.key === 'string' ? item.key : null)
     .filter(Boolean);
 }
@@ -75,12 +79,12 @@ function readLocalTables() {
   const handle = dbm.db();
   const tables = {};
   for (const [table, columns] of Object.entries(TABLES)) {
-    if (table === 'chat_message') {
+    if (table === 'external_item') {
       tables[table] = handle.prepare(
-        `SELECT ${columns.map((column) => `cm.${column}`).join(', ')}
-           FROM chat_message cm
-          WHERE EXISTS (SELECT 1 FROM task_message tm WHERE tm.message_id = cm.id)
-          ORDER BY cm.id`
+        `SELECT ${columns.map((column) => `ei.${column}`).join(', ')}
+           FROM external_item ei
+          WHERE EXISTS (SELECT 1 FROM task_external_item tei WHERE tei.item_id = ei.id)
+          ORDER BY ei.id`
       ).all();
     } else {
       const order = table === 'workday' ? 'work_date, id' : columns.join(', ');
@@ -94,7 +98,7 @@ function readLocalTables() {
 
 function mediaMetadata(tables) {
   const byKey = new Map();
-  for (const row of tables.chat_message) {
+  for (const row of tables.external_item) {
     for (const key of rowMediaKeys(row)) {
       if (!/^[a-f0-9]{64}(?:\.[a-z0-9]{1,8})?$/.test(key)) fail('MEDIA_KEY_INVALID', `媒体键不合法：${key}`);
       const file = resolveMedia(cfg.mediaDir, key);
@@ -141,7 +145,7 @@ function exportPackage({ at = new Date() } = {}) {
     datasetId,
     baseRevision: oldState ? oldState.current_revision : null,
     revision: snapshot.revision,
-    identityFingerprint: identityFingerprint(),
+    providerIdentities: providerIdentities(),
     exportedByDeviceId: deviceId,
     exportedAt: at.toISOString(),
     tables: Object.fromEntries(Object.entries(snapshot.tables).map(([name, rows]) => [name, rows.length])),
@@ -217,12 +221,22 @@ function parseManifest(files) {
   if (typeof manifest.datasetId !== 'string' || !manifest.datasetId.trim()
     || (manifest.baseRevision !== null && !/^[a-f0-9]{64}$/.test(String(manifest.baseRevision || '')))
     || !/^[a-f0-9]{64}$/.test(String(manifest.revision || ''))
-    || !/^[a-f0-9]{64}$/.test(String(manifest.identityFingerprint || ''))
+    || !manifest.providerIdentities || typeof manifest.providerIdentities !== 'object'
+    || Array.isArray(manifest.providerIdentities)
     || typeof manifest.exportedAt !== 'string') {
     fail('DW_INVALID', '.dw manifest 字段不合法');
   }
-  if (manifest.identityFingerprint !== identityFingerprint()) {
-    fail('DW_IDENTITY_MISMATCH', '.dw 来自其它钉钉身份，拒绝导入', 403);
+  for (const [providerId, fingerprint] of Object.entries(manifest.providerIdentities)) {
+    if (!/^[a-f0-9]{64}$/.test(String(fingerprint || ''))) {
+      fail('DW_INVALID', '.dw Provider 身份指纹不合法');
+    }
+    const provider = providers.get(providerId);
+    if (typeof provider.identityFingerprint !== 'function') {
+      fail('PROVIDER_NOT_SUPPORTED', `.dw 包含当前版本不支持的来源：${providerId}`, 409);
+    }
+    if (provider.identityFingerprint() !== fingerprint) {
+      fail('PROVIDER_IDENTITY_MISMATCH', `.dw 来自其它 ${provider.displayName || providerId} 身份，拒绝导入`, 403);
+    }
   }
   if (!Array.isArray(manifest.media)) fail('DW_INVALID', '.dw media 清单不合法');
   const media = [];
@@ -247,7 +261,7 @@ function parseManifest(files) {
     fail('DW_INVALID', '.dw 含未声明的媒体文件');
   }
   validateTables(data.tables);
-  for (const row of data.tables.chat_message) {
+  for (const row of data.tables.external_item) {
     for (const key of rowMediaKeys(row)) {
       if (!mediaKeys.has(key)) fail('DW_INVALID', `消息引用的媒体未随包导出：${key}`);
     }
@@ -337,26 +351,26 @@ function stageMedia(media, files) {
   return added;
 }
 
-function upsertChatMessage(handle, row, actualId) {
-  const columns = TABLES.chat_message;
+function upsertExternalItem(handle, row, actualId) {
+  const columns = TABLES.external_item;
   handle.prepare(
-    `INSERT INTO chat_message (${columns.join(', ')})
+    `INSERT INTO external_item (${columns.join(', ')})
      VALUES (${columns.map((column) => `@${column}`).join(', ')})
      ON CONFLICT(id) DO UPDATE SET
        ${columns.filter((column) => column !== 'id').map((column) => `${column} = excluded.${column}`).join(', ')}`
   ).run({ ...row, id: actualId });
 }
 
-function updateChatMessage(handle, row, actualId) {
-  const columns = TABLES.chat_message.filter((column) => column !== 'id');
+function updateExternalItem(handle, row, actualId) {
+  const columns = TABLES.external_item.filter((column) => column !== 'id');
   handle.prepare(
-    `UPDATE chat_message SET ${columns.map((column) => `${column} = @${column}`).join(', ')} WHERE id = @id`
+    `UPDATE external_item SET ${columns.map((column) => `${column} = @${column}`).join(', ')} WHERE id = @id`
   ).run({ ...row, id: actualId });
 }
 
 function remainingMediaKeys(handle) {
   const keys = new Set();
-  for (const row of handle.prepare('SELECT snapshot_media FROM chat_message').all()) {
+  for (const row of handle.prepare('SELECT media FROM external_item').all()) {
     for (const key of rowMediaKeys(row)) keys.add(key);
   }
   return keys;
@@ -379,45 +393,47 @@ function applyImportPackage(buffer, { allowOverwrite = false, at = new Date() } 
       const handle = dbm.db();
       const oldTaskMedia = new Set();
       for (const row of handle.prepare(
-        `SELECT cm.snapshot_media FROM chat_message cm
-          WHERE EXISTS (SELECT 1 FROM task_message tm WHERE tm.message_id = cm.id)`
+        `SELECT ei.media FROM external_item ei
+          WHERE EXISTS (SELECT 1 FROM task_external_item tei WHERE tei.item_id = ei.id)`
       ).all()) {
         for (const key of rowMediaKeys(row)) oldTaskMedia.add(key);
       }
       for (const table of DELETE_ORDER) handle.prepare(`DELETE FROM ${table}`).run();
 
-      const messageIdMap = new Map();
-      for (const row of parsed.tables.chat_message) {
-        const byOpenId = handle.prepare('SELECT id FROM chat_message WHERE open_message_id = ?').get(row.open_message_id);
+      const itemIdMap = new Map();
+      for (const row of parsed.tables.external_item) {
+        const byExternalId = handle.prepare(
+          'SELECT id FROM external_item WHERE provider_id = ? AND external_id = ?'
+        ).get(row.provider_id, row.external_id);
         let actualId;
-        if (byOpenId) {
-          actualId = byOpenId.id;
-          updateChatMessage(handle, row, actualId);
+        if (byExternalId) {
+          actualId = byExternalId.id;
+          updateExternalItem(handle, row, actualId);
         } else {
-          const byId = handle.prepare('SELECT open_message_id FROM chat_message WHERE id = ?').get(row.id);
+          const byId = handle.prepare('SELECT provider_id, external_id FROM external_item WHERE id = ?').get(row.id);
           actualId = byId ? crypto.randomUUID() : row.id;
-          upsertChatMessage(handle, row, actualId);
+          upsertExternalItem(handle, row, actualId);
         }
-        messageIdMap.set(row.id, actualId);
+        itemIdMap.set(row.id, actualId);
       }
 
       for (const table of INSERT_ORDER) {
-        if (table === 'chat_message') continue;
+        if (table === 'external_item') continue;
         const columns = TABLES[table];
         const statement = handle.prepare(
           `INSERT INTO ${table} (${columns.join(', ')})
            VALUES (${columns.map((column) => `@${column}`).join(', ')})`
         );
         for (const row of parsed.tables[table]) {
-          statement.run(table === 'task_message'
-            ? { ...row, message_id: messageIdMap.get(row.message_id) || row.message_id }
+          statement.run(table === 'task_external_item'
+            ? { ...row, item_id: itemIdMap.get(row.item_id) || row.item_id }
             : row);
         }
       }
       handle.prepare(
-        `DELETE FROM chat_message
-          WHERE NOT EXISTS (SELECT 1 FROM task_message tm WHERE tm.message_id = chat_message.id)
-            AND NOT EXISTS (SELECT 1 FROM favorite_seen fs WHERE fs.chat_message_id = chat_message.id)`
+        `DELETE FROM external_item
+          WHERE NOT EXISTS (SELECT 1 FROM task_external_item tei WHERE tei.item_id = external_item.id)
+            AND NOT EXISTS (SELECT 1 FROM external_item_state eis WHERE eis.item_id = external_item.id)`
       ).run();
       const existingState = handle.prepare('SELECT * FROM sync_state WHERE id = 1').get() || null;
       handle.prepare(
@@ -463,6 +479,6 @@ function applyImportPackage(buffer, { allowOverwrite = false, at = new Date() } 
 }
 
 module.exports = {
-  FORMAT, FORMAT_VERSION, TABLES, stableStringify, identityFingerprint,
+  FORMAT, FORMAT_VERSION, TABLES, stableStringify, providerIdentities,
   exportPackage, inspectPackage, applyImportPackage, readLocalTables, localSnapshot,
 };

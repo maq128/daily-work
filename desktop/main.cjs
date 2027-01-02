@@ -314,14 +314,14 @@ function trustedRenderer(event) {
 
 function sendDwsStatus() {
   if (mainWindow && !mainWindow.isDestroyed() && dwsState) {
-    mainWindow.webContents.send('desktop:dws-status', dwsState);
+    mainWindow.webContents.send('desktop:provider-status', { providerId: 'dingtalk', ...dwsState });
   }
 }
 
 function applyDwsRuntime() {
   const { cfg } = require('../src/config');
   if (dwsState && dwsState.bin) cfg.dwsBin = dwsState.bin;
-  try { require('../src/collector').resetSpawnMode(); } catch { /* 采集器尚未加载 */ }
+  try { require('../src/providers/dingtalk/collector').resetSpawnMode(); } catch { /* 采集器尚未加载 */ }
 }
 
 function applyDesktopConfig(config) {
@@ -438,15 +438,30 @@ function stopBackend() {
   return stopPromise;
 }
 
-async function openHandoff(openMessageId, openConversationId) {
+async function openSource(providerId, externalId, containerId, handoffUrl) {
   log('handoff open requested');
-  const result = await dingTalkHandoff.openDingTalkHandoff({
-    openMessageId,
-    openConversationId,
-    backendPort,
-    electronApp: app,
-    shell,
-  });
+  let result;
+  if (providerId === 'dingtalk') {
+    result = await dingTalkHandoff.openDingTalkHandoff({
+      openMessageId: externalId,
+      openConversationId: containerId,
+      backendPort,
+      electronApp: app,
+      shell,
+    });
+  } else {
+    const allowedPrefix = `http://127.0.0.1:${backendPort}/handoff/`;
+    if (handoffUrl && handoffUrl.startsWith(allowedPrefix)) {
+      try {
+        await shell.openExternal(handoffUrl);
+        result = { ok: true };
+      } catch {
+        result = { ok: false, reason: 'HANDOFF_FAILED' };
+      }
+    } else {
+      result = { ok: false, reason: 'HANDOFF_FAILED' };
+    }
+  }
   log(`handoff open result ok=${Boolean(result && result.ok)} reason=${(result && result.reason) || ''}`);
   return result;
 }
@@ -497,21 +512,23 @@ function main() {
     log('second-instance received');
     showMainWindow();
   });
-  ipcMain.handle('handoff:open', (event, openMessageId, openConversationId) => {
+  ipcMain.handle('provider:handoff', (event, providerId, externalId, containerId, handoffUrl) => {
     if (!trustedRenderer(event)) return { ok: false, reason: 'HANDOFF_FAILED' };
-    return openHandoff(openMessageId, openConversationId);
+    return openSource(providerId, externalId, containerId, handoffUrl);
   });
-  ipcMain.handle('desktop:config-get', (event) => {
+  ipcMain.handle('provider:config-get', (event, providerId) => {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
-    return { ok: true, config: desktopConfig.readConfig(CONFIG_FILE), dws: dwsState };
+    if (providerId !== 'dingtalk') return { ok: false, error: '当前版本仅配置钉钉来源' };
+    return { ok: true, config: { providerId: 'dingtalk', ...desktopConfig.readConfig(CONFIG_FILE) }, dws: { providerId: 'dingtalk', ...dwsState } };
   });
-  ipcMain.handle('desktop:config-save', (event, payload) => {
+  ipcMain.handle('provider:config-save', (event, providerId, payload) => {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
+    if (providerId !== 'dingtalk') return { ok: false, error: '当前版本仅配置钉钉来源' };
     try {
       const saved = desktopConfig.saveConfig(CONFIG_FILE, payload);
       applyDesktopConfig(saved);
       log('desktop config updated');
-      return { ok: true, config: saved, dws: dwsState };
+      return { ok: true, config: { providerId: 'dingtalk', ...saved }, dws: { providerId: 'dingtalk', ...dwsState } };
     } catch (error) {
       return { ok: false, error: error.message || String(error) };
     }
@@ -520,10 +537,11 @@ function main() {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
     return { ok: true, ...themeState() };
   });
-  ipcMain.handle('desktop:dws-retry', (event) => {
+  ipcMain.handle('provider:runtime-retry', (event, providerId) => {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };
+    if (providerId !== 'dingtalk') return { ok: false, error: '当前版本仅支持钉钉运行时' };
     if (dwsState && dwsState.status === 'error') void startDwsInstall();
-    return { ok: true, dws: dwsState };
+    return { ok: true, dws: { providerId: 'dingtalk', ...dwsState } };
   });
   ipcMain.handle('desktop:pick-dw', async (event) => {
     if (!trustedRenderer(event)) return { ok: false, error: '拒绝非本机页面请求' };

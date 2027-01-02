@@ -24,20 +24,20 @@ test('删除任务需标题二次确认，并级联清理独占记录同时保�
     const ownKey = 'a'.repeat(64) + '.bin';
     const sharedKey = 'b'.repeat(64) + '.bin';
     const insertMessage = dbm.db().prepare(
-      `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_media, fetched_at)
-       VALUES (?, ?, 'cid-delete==', ?, ?)`
+      `INSERT INTO external_item (id, provider_id, external_id, container_id, media, fetched_at)
+       VALUES (?, 'dingtalk', ?, 'cid-delete==', ?, ?)`
     );
     insertMessage.run('cm-own', 'msg-own==', JSON.stringify([{ key: ownKey }]), at.toISOString());
     insertMessage.run('cm-shared', 'msg-shared==', JSON.stringify([{ key: sharedKey }]), at.toISOString());
     const link = dbm.db().prepare(
-      'INSERT INTO task_message (task_id, message_id, role, added_at) VALUES (?, ?, ?, ?)'
+      'INSERT INTO task_external_item (task_id, item_id, role, added_at) VALUES (?, ?, ?, ?)'
     );
     link.run(task.id, 'cm-own', 'source', at.toISOString());
     link.run(task.id, 'cm-shared', 'context', at.toISOString());
     link.run(other.id, 'cm-shared', 'source', at.toISOString());
     dbm.db().prepare(
-      `INSERT INTO favorite_seen (open_message_id, open_conversation_id, first_seen_at, last_seen_at, chat_message_id)
-       VALUES ('msg-own==', 'cid-delete==', ?, ?, 'cm-own')`
+      `INSERT INTO external_item_state (provider_id, external_id, container_id, first_seen_at, last_seen_at, item_id)
+       VALUES ('dingtalk', 'msg-own==', 'cid-delete==', ?, ?, 'cm-own')`
     ).run(at.toISOString(), at.toISOString());
 
     assert.throws(
@@ -48,16 +48,16 @@ test('删除任务需标题二次确认，并级联清理独占记录同时保�
 
     const result = sm.deleteTask(task.id, task.title);
     assert.equal(sm.byId(task.id), undefined);
-    for (const table of ['session', 'work_log', 'task_message', 'status_history']) {
+    for (const table of ['session', 'work_log', 'task_external_item', 'status_history']) {
       assert.equal(dbm.db().prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE task_id = ?`).get(task.id).n, 0);
     }
-    assert.deepEqual(result.deletedMessageIds, ['msg-own==']);
+    assert.deepEqual(result.deletedItems, [{ providerId: 'dingtalk', externalId: 'msg-own==' }]);
     assert.deepEqual(result.mediaKeys, [ownKey]);
-    assert.equal(dbm.db().prepare('SELECT 1 AS x FROM chat_message WHERE id = ?').get('cm-own'), undefined);
-    assert.ok(dbm.db().prepare('SELECT 1 AS x FROM chat_message WHERE id = ?').get('cm-shared'));
-    assert.ok(dbm.db().prepare('SELECT 1 AS x FROM task_message WHERE task_id = ? AND message_id = ?').get(other.id, 'cm-shared'));
-    const favorite = dbm.db().prepare('SELECT chat_message_id FROM favorite_seen WHERE open_message_id = ?').get('msg-own==');
-    assert.equal(favorite.chat_message_id, null, '删除快照后仅解除收藏水位引用');
+    assert.equal(dbm.db().prepare('SELECT 1 AS x FROM external_item WHERE id = ?').get('cm-own'), undefined);
+    assert.ok(dbm.db().prepare('SELECT 1 AS x FROM external_item WHERE id = ?').get('cm-shared'));
+    assert.ok(dbm.db().prepare('SELECT 1 AS x FROM task_external_item WHERE task_id = ? AND item_id = ?').get(other.id, 'cm-shared'));
+    const state = dbm.db().prepare('SELECT item_id FROM external_item_state WHERE provider_id = ? AND external_id = ?').get('dingtalk', 'msg-own==');
+    assert.equal(state.item_id, null, '删除快照后仅解除来源状态引用');
   } finally {
     dbm.close();
     fs.rmSync(tmp, { recursive: true, force: true });

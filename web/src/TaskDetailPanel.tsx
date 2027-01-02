@@ -5,7 +5,8 @@ import type { PreviewImage } from './ImageLightbox';
 import { TaskTagEditor } from './TaskTags';
 import type { TaskTagDraft } from './TaskTags';
 import { TooltipButton } from './TooltipButton';
-import type { MessageSnapshot, TaskDetail, TaskStatus } from './types';
+import { ProviderMark } from './ProviderMark';
+import type { MessageSnapshot, ProviderInfo, TaskDetail, TaskStatus } from './types';
 import { HANDOFF_TOOLTIP, useMessageHandoff } from './useMessageHandoff';
 
 const statusDescription = (status: TaskStatus, hasWorkday: boolean) => {
@@ -24,6 +25,7 @@ interface Props {
   loading: boolean;
   actionBusy: string | null;
   hasWorkday: boolean;
+  providers: ProviderInfo[];
   onUpdateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => Promise<boolean>;
   onSaveTaskTags: (id: string, tags: TaskTagDraft[]) => Promise<boolean>;
   onEnterToday: (id: string) => Promise<boolean>;
@@ -78,6 +80,7 @@ function MessageCard({
     <article className="message-card">
       <div className="message-meta">
         <div className="message-meta-main">
+          <ProviderMark providerId={message.providerId} />
           <strong>{message.senderName || '未知发送人'}</strong>
           <TooltipButton
             type="button"
@@ -86,13 +89,13 @@ function MessageCard({
             placement="bottom"
             onClick={() => onHandoff(message)}
           >
-            {message.groupTitle || '未知群聊'}
+            {message.containerName || '未知来源'}
           </TooltipButton>
           {handoffError && <span className="handoff-failure" role="status">{handoffError}</span>}
         </div>
         <div className="message-meta-right">
           {!message.sourceValid && <span className="invalid-badge">来源已失效 · 显示快照</span>}
-          <time dateTime={message.msgTime ?? undefined}>{formatFullDateTime(message.msgTime)}</time>
+          <time dateTime={message.itemTime ?? undefined}>{formatFullDateTime(message.itemTime)}</time>
         </div>
       </div>
       <p className="message-text">{message.text || '该消息没有文本快照。'}</p>
@@ -106,6 +109,7 @@ export function TaskDetailPanel({
   loading,
   actionBusy,
   hasWorkday,
+  providers,
   onUpdateTask,
   onSaveTaskTags,
   onEnterToday,
@@ -228,6 +232,17 @@ export function TaskDetailPanel({
       </section>
     );
   }
+  const providerMap = new Map(providers.map((provider) => [provider.id, provider]));
+  const messageGroups = Array.from(task.messages.reduce((groups, message) => {
+    const current = groups.get(message.providerId) || [];
+    current.push(message);
+    groups.set(message.providerId, current);
+    return groups;
+  }, new Map<string, MessageSnapshot[]>())).map(([providerId, messages]) => ({
+    providerId,
+    providerName: providerMap.get(providerId)?.displayName || providerId,
+    messages,
+  }));
   return (
     <section className="panel detail-panel" aria-label="任务详情">
       <header className="detail-header">
@@ -362,27 +377,33 @@ export function TaskDetailPanel({
             />
           </section>
 
-          <section className="detail-section">
-            <div className="section-heading-row">
-              <h3>聊天记录快照</h3>
-              <span>{task.messages.length} 条</span>
-            </div>
-            {task.messages.length === 0 ? (
-              <p className="note-text empty">该任务尚未关联聊天消息。</p>
-            ) : (
+          {messageGroups.length === 0 ? (
+            <section className="detail-section">
+              <div className="section-heading-row">
+                <h3>外部来源快照</h3>
+                <span>0 条</span>
+              </div>
+              <p className="note-text empty">该任务尚未关联外部来源条目。</p>
+            </section>
+          ) : messageGroups.map((group) => (
+            <section key={group.providerId} className="detail-section">
+              <div className="section-heading-row">
+                <h3>{group.providerName}聊天记录快照</h3>
+                <span>{group.messages.length} 条</span>
+              </div>
               <div className="message-list">
-                {task.messages.map((message) => (
+                {group.messages.map((message) => (
                   <MessageCard
                     key={message.id}
                     message={message}
                     onPreview={setPreviewImage}
                     onHandoff={(selected) => void handoffMessage(selected)}
-                    handoffError={handoffErrorMessageId === message.openMessageId ? handoffError : null}
+                    handoffError={handoffErrorMessageId === message.externalId ? handoffError : null}
                   />
                 ))}
               </div>
-            )}
-          </section>
+            </section>
+          ))}
 
           <section className="detail-section">
             <div className="section-heading-row">

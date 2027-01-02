@@ -121,7 +121,7 @@ test('直连唤起失败后回退到短时效邀请链接', async () => {
   });
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(requests, [{
-    url: 'http://127.0.0.1:12345/go/msg-1%3D%3D',
+    url: 'http://127.0.0.1:12345/handoff/dingtalk/msg-1%3D%3D',
     options: { redirect: 'manual' },
   }]);
   assert.deepEqual(opened, [
@@ -144,7 +144,7 @@ test('缺少原会话标识时沿用短时效邀请链接流程', async () => {
   });
   assert.deepEqual(result, { ok: true });
   assert.deepEqual(requests, [{
-    url: 'http://127.0.0.1:12345/go/msg-1%3D%3D',
+    url: 'http://127.0.0.1:12345/handoff/dingtalk/msg-1%3D%3D',
     options: { redirect: 'manual' },
   }]);
   assert.deepEqual(opened, [

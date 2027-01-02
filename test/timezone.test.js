@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { wallToIso, utcOffsetMinutes, localDateStr, cfg } = require('../src/config');
-const { toTime } = require('../src/collector');
+const { toTime } = require('../src/providers/dingtalk/collector');
 
 const NAIVE = '2026-12-21 17:26:51';
 

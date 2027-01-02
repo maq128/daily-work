@@ -499,10 +499,10 @@ try {
     } : null;
   });
   assert.ok(queueLayout);
-  assert.ok(queueLayout.trayBottom <= queueLayout.headingTop, '待归类钉钉收藏应位于任务清单标题上方');
+  assert.ok(queueLayout.trayBottom <= queueLayout.headingTop, '待归类外部事项应位于任务清单标题上方');
   const queueHeading = page.locator('.queue-heading');
   assert.equal(await queueHeading.locator('.eyebrow').count(), 0);
-  assert.equal(await queueHeading.getByRole('heading', { name: '待归类钉钉收藏' }).textContent(), '待归类钉钉收藏');
+  assert.equal(await queueHeading.getByRole('heading', { name: '待归类外部事项' }).textContent(), '待归类外部事项');
   const queueHeadingStyle = await queueHeading.evaluate((element) => {
     const heading = element.querySelector('h2');
     return {
@@ -525,7 +525,7 @@ try {
   await returnGroupTooltip.waitFor({ state: 'visible' });
   assert.equal(
     await returnGroupTooltip.textContent(),
-    '复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。\n不修改钉钉收藏状态。',
+    '复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。\n不修改来源中的条目状态。',
   );
   const returnGroupTipBox = await returnGroupTooltip.boundingBox();
   const taskPanelBox = await page.locator('.task-panel').boundingBox();
@@ -986,7 +986,7 @@ try {
   await snapshotTooltip.waitFor({ state: 'visible' });
   assert.equal(
     await snapshotTooltip.textContent(),
-    '复制定位词并打开原群，\n进群后粘贴到搜索框查找原消息。',
+    '复制定位信息并打开来源上下文，\n在原会话或页面中查找该条目。',
   );
   assert.equal(await detail.getByRole('status').count(), 0);
   await page.waitForTimeout(500);
@@ -1110,7 +1110,7 @@ try {
   if (process.env.E2E_SCREENSHOT) {
     await page.screenshot({ path: process.env.E2E_SCREENSHOT, fullPage: true });
   }
-  console.log('E2E PASS: 开工 → 同步钉钉收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 快照回跳按钮 → 交接窗口自动关闭且原页面保留 → 分隔条限位与复位');
+  console.log('E2E PASS: 开工 → 同步钉钉收藏 → 转任务 → 标签新增/删除确认/拖拽排序 → 排入今天 → 编辑 → 图片浮层缩放/拖拽/关闭 → 来源回跳 → 交接窗口自动关闭且原页面保留 → 分隔条限位与复位');
 } catch (error) {
   if (serverLogs.length) console.error(serverLogs.join(''));
   throw error;

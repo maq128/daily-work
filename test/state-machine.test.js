@@ -16,7 +16,7 @@ const sm = require('../src/state-machine');
 dbm.migrate();
 
 const D = (s) => new Date(s);
-const mk = (title = 't') => sm.createTask({ title, source: 'manual' });
+const mk = (title = 't') => sm.createTask({ title, sourceKind: 'manual' });
 const sessions = (id) => dbm.db().prepare('SELECT * FROM session WHERE task_id = ? ORDER BY start_at').all(id);
 const openOf = (id) => sm.openSession(id);
 
@@ -269,8 +269,9 @@ test('迁移可重复执行（M1 出口判据）', () => {
   const second = dbm.migrate();
   assert.deepEqual(first.applied, []);
   assert.deepEqual(second.applied, []);
-  const columns = dbm.db().prepare('PRAGMA table_info(task_message)').all().map((column) => column.name);
-  assert.equal(columns.includes('is_primary'), false, '主引用字段已由一次性迁移移除');
+  const columns = dbm.db().prepare('PRAGMA table_info(task)').all().map((column) => column.name);
+  assert.equal(columns.includes('source_kind'), true);
+  assert.equal(columns.includes('favorite_cleared'), false, '旧钉钉字段已由一次性迁移移除');
   assert.equal(dbm.integrityCheck().ok, true);
 });
 

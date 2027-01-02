@@ -1314,11 +1314,29 @@ a[href] {
 }
 
 .compact-message-meta strong,
-.compact-message-meta > div > span:not(.hover-tooltip-anchor),
+.compact-message-meta > div > span:not(.hover-tooltip-anchor):not(.provider-mark),
 .compact-message-meta time {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.provider-mark {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.provider-mark svg {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .compact-message-meta strong {
@@ -1326,7 +1344,7 @@ a[href] {
   font-size: 10px;
 }
 
-.compact-message-meta > div > span:not(.hover-tooltip-anchor) {
+.compact-message-meta > div > span:not(.hover-tooltip-anchor):not(.provider-mark) {
   color: #7b8792;
   font-size: 9px;
 }

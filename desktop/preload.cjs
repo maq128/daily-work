@@ -8,11 +8,11 @@ ipcRenderer.on('desktop:action', (_event, action) => {
   else pendingActions.push(action);
 });
 
-let dwsStatusHandler = null;
-let latestDwsStatus = null;
-ipcRenderer.on('desktop:dws-status', (_event, status) => {
-  latestDwsStatus = status;
-  if (dwsStatusHandler) dwsStatusHandler(status);
+let providerStatusHandler = null;
+let latestProviderStatus = null;
+ipcRenderer.on('desktop:provider-status', (_event, status) => {
+  latestProviderStatus = status;
+  if (providerStatusHandler) providerStatusHandler(status);
 });
 
 let themeHandler = null;
@@ -24,14 +24,16 @@ ipcRenderer.on('desktop:theme-changed', (_event, state) => {
 
 contextBridge.exposeInMainWorld('dailyWorkDesktop', Object.freeze({
   isDesktop: true,
-  openMessage: (openMessageId, openConversationId) => ipcRenderer.invoke(
-    'handoff:open',
-    String(openMessageId || ''),
-    String(openConversationId || ''),
+  openSource: (providerId, externalId, containerId, handoffUrl) => ipcRenderer.invoke(
+    'provider:handoff',
+    String(providerId || ''),
+    String(externalId || ''),
+    String(containerId || ''),
+    String(handoffUrl || ''),
   ),
-  getConfig: () => ipcRenderer.invoke('desktop:config-get'),
-  saveConfig: (config) => ipcRenderer.invoke('desktop:config-save', config),
-  retryDwsInstall: () => ipcRenderer.invoke('desktop:dws-retry'),
+  getProviderConfig: (providerId) => ipcRenderer.invoke('provider:config-get', String(providerId || '')),
+  saveProviderConfig: (providerId, config) => ipcRenderer.invoke('provider:config-save', String(providerId || ''), config),
+  retryProviderRuntime: (providerId) => ipcRenderer.invoke('provider:runtime-retry', String(providerId || '')),
   pickDwFile: () => ipcRenderer.invoke('desktop:pick-dw'),
   saveDwFile: (fileName, data) => ipcRenderer.invoke('desktop:save-dw', { fileName, data }),
   getTheme: () => ipcRenderer.invoke('desktop:theme-get'),
@@ -39,9 +41,9 @@ contextBridge.exposeInMainWorld('dailyWorkDesktop', Object.freeze({
     actionHandler = callback;
     while (pendingActions.length) callback(pendingActions.shift());
   },
-  onDwsStatus: (callback) => {
-    dwsStatusHandler = callback;
-    if (latestDwsStatus) callback(latestDwsStatus);
+  onProviderStatus: (callback) => {
+    providerStatusHandler = callback;
+    if (latestProviderStatus) callback(latestProviderStatus);
   },
   onThemeChanged: (callback) => {
     themeHandler = callback;

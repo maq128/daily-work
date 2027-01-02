@@ -1,5 +1,6 @@
 import type {
   BoardResponse,
+  ProviderInfo,
   SyncImportPlan,
   SyncImportResult,
   TaskDetail,
@@ -79,15 +80,16 @@ export const api = {
     { method: 'DELETE' },
   ),
   createTask: (payload: {
-    openMessageId?: string;
+    providerId?: string;
+    externalId?: string;
     title?: string;
     note?: string | null;
     enterToday?: boolean;
-    keepFavorite?: boolean;
+    keepExternal?: boolean;
   }) => request<{
     task: { id: string };
     detail: TaskDetail;
-    favoriteCancel?: { attempted: boolean; ok?: boolean; code?: string | null };
+    acknowledge?: { attempted: boolean; ok?: boolean; code?: string | null; providerCode?: string | null };
   }>('/api/tasks', { method: 'POST', body: JSON.stringify(payload) }),
   updateTask: (id: string, payload: { title?: string; status?: TaskStatus; note?: string | null }) => (
     request<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`, {
@@ -105,7 +107,7 @@ export const api = {
   deleteTask: (id: string, confirmTitle: string) => (
     request<{
       taskId: string;
-      deletedMessageIds: string[];
+      deletedItems: Array<{ providerId: string; externalId: string }>;
       deletedMediaKeys: string[];
       mediaCleanupFailures: Array<{ key: string; code: string }>;
     }>(`/api/tasks/${encodeURIComponent(id)}`, {
@@ -113,22 +115,31 @@ export const api = {
       body: JSON.stringify({ confirmTitle }),
     })
   ),
-  addTaskMessage: (taskId: string, messageId: string, cancelFavorite = false) => (
+  addTaskItem: (taskId: string, payload: {
+    providerId: string;
+    externalId: string;
+    role?: string;
+    acknowledge?: boolean;
+  }) => (
     request<{
       detail: TaskDetail;
-      favoriteCancel?: { attempted: boolean; ok?: boolean; code?: string | null };
-    }>(`/api/tasks/${encodeURIComponent(taskId)}/messages`, {
+      acknowledge?: { attempted: boolean; ok?: boolean; code?: string | null; providerCode?: string | null };
+    }>(`/api/tasks/${encodeURIComponent(taskId)}/items`, {
       method: 'POST',
-      body: JSON.stringify({ messageId, role: 'context', cancelFavorite }),
+      body: JSON.stringify(payload),
     })
   ),
-  ignoreQueue: (openMessageId: string) => request<{ ok: true }>('/api/queue/ignore', {
+  providers: () => request<{ items: ProviderInfo[] }>('/api/providers'),
+  ignoreQueue: (providerId: string, externalId: string) => request<{ ok: true }>('/api/queue/ignore', {
     method: 'POST',
-    body: JSON.stringify({ openMessageId }),
+    body: JSON.stringify({ providerId, externalId }),
   }),
-  refreshQueue: () => request<{ ingest: { read: number; incomplete: boolean }; queueCount: number }>(
+  refreshQueue: (providerId?: string) => request<{
+    providers: Array<{ providerId: string; ok: boolean; code?: string; ingest?: { read: number; incomplete: boolean } }>;
+    queueCount: number;
+  }>(
     '/api/queue/refresh',
-    { method: 'POST', body: '{}' },
+    { method: 'POST', body: JSON.stringify(providerId ? { providerId } : {}) },
   ),
   exportDw: async () => {
     const response = await fetch('/api/sync/export');

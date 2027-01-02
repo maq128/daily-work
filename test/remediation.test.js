@@ -30,30 +30,34 @@ test('跨过本地午夜后开工，处理中任务自动排入今天且只保�
 test('自动清洗定位词在共享消息的任务间保持一致，重复采集结果稳定', () => {
   const at = new Date('2026-12-22T01:00:00.000Z');
   inbox.ingestBundle({
-    favorites: [{ openMessageId: 'm-review==', openConversationId: 'c-review==', tagCode: 'assetCateTagUntagged' }],
-    messages: [{
-      openMessageId: 'm-review==', openConversationId: 'c-review==', senderName: '成员丙',
-      msgTime: '2026-12-22T09:00:00+08:00', msgType: 'text', text: '请用 demo-tool 检查列表同步问题',
+    providerId: 'test',
+    items: [{
+      externalId: 'm-review==', containerId: 'c-review==', containerName: 'demo-tool', senderName: '成员丙',
+      itemTime: '2026-12-22T09:00:00+08:00', text: '请用 demo-tool 检查列表同步问题',
+      locator: '请用 demo tool 检查列表同步问题', degraded: null,
     }],
-    conversations: [{ openConversationId: 'c-review==', title: 'demo-tool', corpId: 'demoOrg' }],
     paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'review', at,
   });
-  const original = dbm.db().prepare('SELECT jump_keyword FROM chat_message WHERE open_message_id = ?').get('m-review==').jump_keyword;
+  const original = dbm.db().prepare(
+    'SELECT locator FROM external_item WHERE provider_id = ? AND external_id = ?'
+  ).get('test', 'm-review==').locator;
   assert.equal(original, '请用 demo tool 检查列表同步问题');
-  const a = inbox.convert({ openMessageId: 'm-review==', at });
-  const b = inbox.convert({ openMessageId: 'm-review==', title: 'task-b', at });
-  assert.equal(a.detail.messages[0].keyword, original);
-  assert.equal(b.detail.messages[0].keyword, original);
+  const a = inbox.convert({ providerId: 'test', externalId: 'm-review==', at });
+  const b = inbox.convert({ providerId: 'test', externalId: 'm-review==', title: 'task-b', at });
+  assert.equal(a.detail.messages[0].locator, original);
+  assert.equal(b.detail.messages[0].locator, original);
   inbox.ingestBundle({
-    favorites: [{ openMessageId: 'm-review==', openConversationId: 'c-review==', tagCode: 'assetCateTagUntagged' }],
-    messages: [{
-      openMessageId: 'm-review==', openConversationId: 'c-review==', senderName: '成员丙',
-      msgTime: '2026-12-22T09:00:00+08:00', msgType: 'text', text: '请用 demo-tool 检查列表同步问题',
+    providerId: 'test',
+    items: [{
+      externalId: 'm-review==', containerId: 'c-review==', containerName: 'demo-tool', senderName: '成员丙',
+      itemTime: '2026-12-22T09:00:00+08:00', text: '请用 demo-tool 检查列表同步问题',
+      locator: '请用 demo tool 检查列表同步问题', degraded: null,
     }],
-    conversations: [{ openConversationId: 'c-review==', title: 'demo-tool', corpId: 'demoOrg' }],
     paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, bundleId: 'review-2', at,
   });
-  assert.equal(dbm.db().prepare('SELECT jump_keyword FROM chat_message WHERE open_message_id = ?').get('m-review==').jump_keyword, original);
+  assert.equal(dbm.db().prepare(
+    'SELECT locator FROM external_item WHERE provider_id = ? AND external_id = ?'
+  ).get('test', 'm-review==').locator, original);
 });
 
 test('多字段任务更新在单事务内回滚', () => {
@@ -70,14 +74,17 @@ test('多字段任务更新在单事务内回滚', () => {
 test('mget 失效标记不清空既有文本快照', () => {
   const at = new Date('2026-12-23T01:00:00.000Z');
   const base = {
-    favorites: [{ openMessageId: 'm-keep==', openConversationId: 'c-keep==', tagCode: 'assetCateTagUntagged' }],
+    providerId: 'test',
+    items: [{ externalId: 'm-keep==', containerId: 'c-keep==', text: '保留的原文快照' }],
     paging: { complete: true, hasMore: false, failures: [], partial: false }, full: true, at,
   };
-  inbox.ingestBundle({ ...base, messages: [{ openMessageId: 'm-keep==', openConversationId: 'c-keep==', text: '保留的原文快照' }], bundleId: 'keep-1' });
-  inbox.ingestBundle({ ...base, messages: [], invalidMessageIds: ['m-keep=='], bundleId: 'keep-2' });
-  const row = dbm.db().prepare('SELECT source_valid, snapshot_text FROM chat_message WHERE open_message_id = ?').get('m-keep==');
+  inbox.ingestBundle({ ...base, bundleId: 'keep-1' });
+  inbox.ingestBundle({ ...base, items: [], invalidExternalIds: ['m-keep=='], bundleId: 'keep-2' });
+  const row = dbm.db().prepare(
+    'SELECT source_valid, text FROM external_item WHERE provider_id = ? AND external_id = ?'
+  ).get('test', 'm-keep==');
   assert.equal(row.source_valid, 0);
-  assert.equal(row.snapshot_text, '保留的原文快照');
+  assert.equal(row.text, '保留的原文快照');
 });
 
 test('任务列表与工作日列表可供 M2 读取', () => {

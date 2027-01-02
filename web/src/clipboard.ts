@@ -67,8 +67,8 @@ export function prepareExternalWindow(): Window | null {
   }
 }
 
-export function navigateExternalWindow(openMessageId: string, target: Window | null = null): boolean {
-  const url = `/go/${encodeURIComponent(openMessageId)}`;
+export function navigateExternalWindow(providerId: string, externalId: string, target: Window | null = null): boolean {
+  const url = `/handoff/${encodeURIComponent(providerId)}/${encodeURIComponent(externalId)}`;
   try {
     if (target && !target.closed) {
       target.location.href = url;
@@ -85,20 +85,22 @@ export function navigateExternalWindow(openMessageId: string, target: Window | n
 }
 
 export async function openHandoff(
-  openMessageId: string,
-  openConversationId: string,
+  providerId: string,
+  externalId: string,
+  containerId: string | null,
   target: Window | null = null,
 ): Promise<DesktopHandoffResult> {
-  if (window.dailyWorkDesktop && typeof window.dailyWorkDesktop.openMessage === 'function') {
+  if (window.dailyWorkDesktop && typeof window.dailyWorkDesktop.openSource === 'function') {
     try {
-      const result = await window.dailyWorkDesktop.openMessage(openMessageId, openConversationId);
+      const handoffUrl = `${window.location.origin}/handoff/${encodeURIComponent(providerId)}/${encodeURIComponent(externalId)}`;
+      const result = await window.dailyWorkDesktop.openSource(providerId, externalId, containerId || '', handoffUrl);
       if (result && typeof result.ok === 'boolean') return result;
     } catch {
       // 统一转换为可展示的失败结果
     }
     return { ok: false, reason: 'HANDOFF_FAILED' };
   }
-  return navigateExternalWindow(openMessageId, target)
+  return navigateExternalWindow(providerId, externalId, target)
     ? { ok: true }
     : { ok: false, reason: 'HANDOFF_FAILED' };
 }

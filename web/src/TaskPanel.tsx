@@ -3,7 +3,8 @@ import type { FormEvent, PointerEvent as ReactPointerEvent, ReactNode } from 're
 import { STATUS_LABEL, STATUS_ORDER, formatDateTime, formatMonthLabel } from './format';
 import { TaskTagBadges } from './TaskTags';
 import { TooltipButton } from './TooltipButton';
-import type { QueueItem, TaskStatus, TaskSummary, TaskTag } from './types';
+import { ProviderMark } from './ProviderMark';
+import type { ProviderInfo, QueueItem, TaskStatus, TaskSummary, TaskTag } from './types';
 import { QUEUE_HANDOFF_TOOLTIP, useMessageHandoff } from './useMessageHandoff';
 
 interface Props {
@@ -21,6 +22,7 @@ interface Props {
   doneOpenMonths: string[];
   queue: QueueItem[];
   queueCount: number;
+  providers: ProviderInfo[];
   currentTaskId: string | null;
   loading: boolean;
   actionBusy: string | null;
@@ -35,13 +37,14 @@ interface Props {
   onToggleDoneMonth: (month: string) => void;
   onSelectTask: (id: string) => void;
   onConvert: (payload: {
-    openMessageId: string;
+    providerId: string;
+    externalId: string;
     title?: string;
     enterToday?: boolean;
-    keepFavorite?: boolean;
+    keepExternal?: boolean;
   }) => Promise<string | null>;
-  onIgnore: (id: string) => void;
-  onAttachToCurrentTask: (openMessageId: string) => void;
+  onIgnore: (providerId: string, externalId: string) => void;
+  onAttachToCurrentTask: (providerId: string, externalId: string) => void;
   onShowExistingTask: (taskId: string, status: TaskStatus) => void;
   onCreateManual: (payload: { title: string; note?: string | null; enterToday?: boolean }) => Promise<string | null>;
 }
@@ -53,7 +56,7 @@ function CompactMessageCard({
   groupAction,
   children,
 }: {
-  message: Pick<QueueItem, 'senderName' | 'groupTitle' | 'msgTime' | 'text'>;
+  message: Pick<QueueItem, 'providerId' | 'senderName' | 'containerName' | 'itemTime' | 'text'>;
   fallbackText?: string;
   className?: string;
   groupAction?: { tip: string; onClick: () => void };
@@ -63,6 +66,7 @@ function CompactMessageCard({
     <div className={`compact-message-card ${className}`}>
       <div className="compact-message-meta">
         <div>
+          <ProviderMark providerId={message.providerId} />
           <strong>{message.senderName || '未知发送人'}</strong>
           {groupAction ? (
             <TooltipButton
@@ -71,14 +75,14 @@ function CompactMessageCard({
               tip={groupAction.tip}
               onClick={groupAction.onClick}
             >
-              {message.groupTitle || '未知群聊'}
+              {message.containerName || '未知来源'}
             </TooltipButton>
           ) : (
-            <span>{message.groupTitle || '未知群聊'}</span>
+            <span>{message.containerName || '未知来源'}</span>
           )}
         </div>
-        {message.msgTime && (
-          <time dateTime={message.msgTime}>{formatDateTime(message.msgTime)}</time>
+        {message.itemTime && (
+          <time dateTime={message.itemTime}>{formatDateTime(message.itemTime)}</time>
         )}
       </div>
       <p className="compact-message-text">{message.text || fallbackText || '该消息没有文本快照。'}</p>
@@ -117,6 +121,10 @@ function TaskCard({
       </button>
     </article>
   );
+}
+
+function queueItemKey(item: Pick<QueueItem, 'providerId' | 'externalId'>): string {
+  return `${item.providerId}:${item.externalId}`;
 }
 
 function monthFromTimestamp(value: string | null | undefined): string | null {
@@ -202,6 +210,7 @@ export function TaskPanel({
   doneOpenMonths,
   queue,
   queueCount,
+  providers,
   currentTaskId,
   loading,
   actionBusy,
@@ -223,7 +232,7 @@ export function TaskPanel({
 }: Props) {
   const [convertingId, setConvertingId] = useState<string | null>(null);
   const [convertTitle, setConvertTitle] = useState('');
-  const [convertRemoveFavorite, setConvertRemoveFavorite] = useState(true);
+  const [convertAcknowledge, setConvertAcknowledge] = useState(true);
   const convertTitleRef = useRef<HTMLInputElement>(null);
   const [manualTitle, setManualTitle] = useState('');
   const [manualNote, setManualNote] = useState('');
@@ -275,18 +284,19 @@ export function TaskPanel({
   }, [tagFilterEnabled]);
 
   const openConvert = (item: QueueItem) => {
-    setConvertingId(item.openMessageId);
+    setConvertingId(queueItemKey(item));
     setConvertTitle(item.suggestion || '');
-    setConvertRemoveFavorite(true);
+    setConvertAcknowledge(true);
   };
 
   const submitConvert = async (item: QueueItem, enterToday: boolean) => {
-    if (actionBusy === `convert:${item.openMessageId}`) return;
+    if (actionBusy === `convert:${queueItemKey(item)}`) return;
     const id = await onConvert({
-      openMessageId: item.openMessageId,
+      providerId: item.providerId,
+      externalId: item.externalId,
       title: convertTitle.trim() || undefined,
       enterToday: hasWorkday && enterToday,
-      keepFavorite: !convertRemoveFavorite,
+      keepExternal: !convertAcknowledge,
     });
     if (id) setConvertingId(null);
   };
@@ -347,6 +357,11 @@ export function TaskPanel({
     month,
     tasks: monthTasks,
   })).sort((left, right) => right.month.localeCompare(left.month));
+  const providerMap = new Map(providers.map((provider) => [provider.id, provider]));
+  const sourceName = (providerId: string) => providerMap.get(providerId)?.displayName || providerId;
+  const acknowledgeLabel = (providerId: string) => (
+    providerMap.get(providerId)?.labels?.acknowledge || '标记来源已处理'
+  );
 
   return (
     <section className="panel task-panel" aria-label="任务列表">
@@ -404,26 +419,31 @@ export function TaskPanel({
       {queue.length > 0 && (
         <div className="queue-tray">
           <div className="queue-heading">
-            <h2>待归类钉钉收藏</h2>
+            <h2>待归类外部事项</h2>
             <span className="queue-count">{queueCount}</span>
           </div>
           <div className="queue-items">
-            {queue.slice(0, 5).map((item) => (
+            {queue.slice(0, 5).map((item) => {
+              const itemKey = queueItemKey(item);
+              const providerName = sourceName(item.providerId);
+              const acknowledge = acknowledgeLabel(item.providerId);
+              return (
               <CompactMessageCard
-                key={item.openMessageId}
+                key={itemKey}
                 message={item}
                 fallbackText={item.suggestion || '无可搜索文本的消息'}
                 className="queue-item"
                 groupAction={{
                   tip: QUEUE_HANDOFF_TOOLTIP,
                   onClick: () => void handoffMessage({
-                    openMessageId: item.openMessageId,
-                    openConversationId: item.openConversationId,
-                    keyword: item.keyword,
+                    providerId: item.providerId,
+                    externalId: item.externalId,
+                    containerId: item.containerId,
+                    locator: item.locator,
                   }),
                 }}
               >
-                {convertingId === item.openMessageId ? (
+                {convertingId === itemKey ? (
                   <form
                     className="convert-form"
                     aria-label="转为任务"
@@ -447,34 +467,34 @@ export function TaskPanel({
                     <label className="check-row">
                       <input
                         type="checkbox"
-                        checked={convertRemoveFavorite}
-                        onChange={(event) => setConvertRemoveFavorite(event.target.checked)}
+                        checked={convertAcknowledge}
+                        onChange={(event) => setConvertAcknowledge(event.target.checked)}
                       />
-                      <span>移除钉钉收藏</span>
+                      <span>{acknowledge}</span>
                     </label>
                     <div className="convert-actions">
                       <TooltipButton
                         type="submit"
                         name="convert-intent"
                         value="todo"
-                        tip={'创建待处理任务；\n默认移除钉钉原生收藏，\n取消勾选可保留'}
+                        tip={`创建待处理任务；\n默认${acknowledge}，\n取消勾选可保留来源条目`}
                         className="mini-action primary"
-                        disabled={actionBusy === `convert:${item.openMessageId}`}
+                        disabled={actionBusy === `convert:${itemKey}`}
                       >
-                        {actionBusy === `convert:${item.openMessageId}` ? '创建中…' : '创建待处理任务'}
+                        {actionBusy === `convert:${itemKey}` ? '创建中…' : '创建待处理任务'}
                       </TooltipButton>
                       <TooltipButton
                         type="submit"
                         name="convert-intent"
                         value="today"
-                        tip={'创建任务并立即排入今天的工作日；\n默认移除钉钉原生收藏，\n未开工时不可用'}
+                        tip={`创建任务并立即排入今天的工作日；\n默认${acknowledge}，\n未开工时不可用`}
                         className="mini-action"
-                        disabled={!hasWorkday || actionBusy === `convert:${item.openMessageId}`}
+                        disabled={!hasWorkday || actionBusy === `convert:${itemKey}`}
                       >
                         排入今天
                       </TooltipButton>
                       <TooltipButton
-                        tip={'关闭转任务表单；\n不创建任务，也不修改钉钉收藏'}
+                        tip={`关闭转任务表单；\n不创建任务，也不修改${providerName}来源条目`}
                         className="mini-action"
                         onClick={() => setConvertingId(null)}
                       >
@@ -486,7 +506,7 @@ export function TaskPanel({
                   <div className="queue-actions">
                     {item.existingTask ? (
                       <TooltipButton
-                        tip={'打开该收藏已关联的任务；\n不修改任务状态与钉钉收藏'}
+                        tip={`打开该来源条目已关联的任务；\n不修改任务状态与${providerName}来源条目`}
                         className="mini-action primary"
                         onClick={() => {
                           const task = item.existingTask;
@@ -497,7 +517,7 @@ export function TaskPanel({
                       </TooltipButton>
                     ) : (
                       <TooltipButton
-                        tip={'创建新任务；\n默认移除该钉钉收藏，\n取消勾选可保留'}
+                        tip={`创建新任务；\n默认${acknowledge}，\n取消勾选可保留来源条目`}
                         className="mini-action primary"
                         onClick={() => openConvert(item)}
                       >
@@ -506,33 +526,34 @@ export function TaskPanel({
                     )}
                     <TooltipButton
                       tip={item.existingTask
-                        ? '该收藏已关联到已有任务；\n请点击“显示已有任务”查看'
+                        ? '该来源条目已关联到已有任务；\n请点击“显示已有任务”查看'
                         : !currentTaskId
-                          ? '将收藏关联到当前任务并取消钉钉原生收藏；\n请先在 C 区选择任务'
-                          : '将收藏关联到当前任务，\n并取消钉钉原生收藏'}
+                          ? `将来源条目关联到当前任务并${acknowledge}；\n请先在 C 区选择任务`
+                          : `将来源条目关联到当前任务，\n并${acknowledge}`}
                       className="mini-action"
-                      disabled={Boolean(item.existingTask) || !currentTaskId || actionBusy === `attach:${currentTaskId}:${item.openMessageId}`}
-                      onClick={() => onAttachToCurrentTask(item.openMessageId)}
+                      disabled={Boolean(item.existingTask) || !currentTaskId || actionBusy === `attach:${currentTaskId}:${itemKey}`}
+                      onClick={() => onAttachToCurrentTask(item.providerId, item.externalId)}
                     >
-                      {currentTaskId && actionBusy === `attach:${currentTaskId}:${item.openMessageId}`
+                      {currentTaskId && actionBusy === `attach:${currentTaskId}:${itemKey}`
                         ? '关联中…'
                         : '关联到当前任务'}
                     </TooltipButton>
                     <TooltipButton
-                      tip={'仅在本机隐藏这条待归类钉钉收藏；\n不会取消或修改钉钉收藏'}
+                      tip={`仅在本机隐藏这条待归类${providerName}来源条目；\n不会修改来源中的条目状态`}
                       className="mini-action"
-                      disabled={actionBusy === `ignore:${item.openMessageId}`}
-                      onClick={() => onIgnore(item.openMessageId)}
+                      disabled={actionBusy === `ignore:${itemKey}`}
+                      onClick={() => onIgnore(item.providerId, item.externalId)}
                     >
-                      {actionBusy === `ignore:${item.openMessageId}` ? '忽略中…' : '忽略'}
+                      {actionBusy === `ignore:${itemKey}` ? '忽略中…' : '忽略'}
                     </TooltipButton>
-                    {handoffError && handoffErrorMessageId === item.openMessageId && (
+                    {handoffError && handoffErrorMessageId === item.externalId && (
                       <span className="handoff-failure" role="status">{handoffError}</span>
                     )}
                   </div>
                 )}
               </CompactMessageCard>
-            ))}
+              );
+            })}
             {queueCount > 5 && <p className="queue-more">另有 {queueCount - 5} 条待处理</p>}
           </div>
           {manualKeyword && (

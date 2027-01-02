@@ -22,14 +22,14 @@ function isNaive(v) {
 
 function normalizeMsgTimes() {
   const handle = db();
-  const rows = handle.prepare('SELECT id, msg_time FROM chat_message WHERE msg_time IS NOT NULL').all();
-  const upd = handle.prepare('UPDATE chat_message SET msg_time = ? WHERE id = ?');
+  const rows = handle.prepare('SELECT id, item_time FROM external_item WHERE item_time IS NOT NULL').all();
+  const upd = handle.prepare('UPDATE external_item SET item_time = ? WHERE id = ?');
   let changed = 0;
   const undecidable = [];
   handle.transaction(() => {
     for (const r of rows) {
-      if (!isNaive(r.msg_time)) continue;
-      const fixed = wallToIso(r.msg_time, cfg.userTz);
+      if (!isNaive(r.item_time)) continue;
+      const fixed = wallToIso(r.item_time, cfg.userTz);
       if (!fixed) { undecidable.push(r.id); continue; }
       upd.run(fixed, r.id);
       changed += 1;
@@ -51,13 +51,13 @@ function runOnce() {
 
 function normalizeKeywords() {
   const handle = db();
-  const rows = handle.prepare('SELECT id, snapshot_text, jump_keyword, degraded FROM chat_message').all();
-  const upd = handle.prepare('UPDATE chat_message SET jump_keyword = ?, degraded = ? WHERE id = ?');
+  const rows = handle.prepare('SELECT id, text, locator, degraded FROM external_item').all();
+  const upd = handle.prepare('UPDATE external_item SET locator = ?, degraded = ? WHERE id = ?');
   let changed = 0;
   handle.transaction(() => {
     for (const row of rows) {
-      const result = keyword.extract(row.snapshot_text || '');
-      if (row.jump_keyword === result.keyword && row.degraded === result.degraded) continue;
+      const result = keyword.extract(row.text || '');
+      if (row.locator === result.keyword && row.degraded === result.degraded) continue;
       upd.run(result.keyword, result.degraded, row.id);
       changed += 1;
     }
@@ -77,16 +77,16 @@ function runKeywordOnce() {
 
 function normalizeSnapshotMedia() {
   const handle = db();
-  const rows = handle.prepare('SELECT id, snapshot_text, snapshot_media FROM chat_message').all();
-  const upd = handle.prepare('UPDATE chat_message SET snapshot_media = ? WHERE id = ?');
+  const rows = handle.prepare('SELECT id, text, media FROM external_item').all();
+  const upd = handle.prepare('UPDATE external_item SET media = ? WHERE id = ?');
   let changed = 0;
   let removed = 0;
   handle.transaction(() => {
     for (const row of rows) {
       let items;
-      try { items = JSON.parse(row.snapshot_media || '[]'); } catch { continue; }
+      try { items = JSON.parse(row.media || '[]'); } catch { continue; }
       if (!Array.isArray(items) || items.length === 0) continue;
-      const deduped = dedupeMediaList(items, row.snapshot_text || '');
+      const deduped = dedupeMediaList(items, row.text || '');
       if (deduped.length === items.length) continue;
       upd.run(JSON.stringify(deduped), row.id);
       changed += 1;

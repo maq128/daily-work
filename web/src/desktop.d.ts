@@ -2,6 +2,7 @@ export type DesktopTheme = 'light' | 'dark' | 'system';
 export type ResolvedDesktopTheme = 'light' | 'dark';
 
 export interface DesktopConfig {
+  providerId: string;
   profile: string;
   timeoutSec: number;
   theme: DesktopTheme;
@@ -21,6 +22,7 @@ export interface DesktopThemeResult extends Partial<DesktopThemeState> {
 export type DesktopAction = 'export' | 'import' | 'config';
 
 export interface DesktopDwsStatus {
+  providerId: string;
   status: 'ready' | 'installing' | 'error';
   source: 'system' | 'managed';
   location: string;
@@ -55,15 +57,15 @@ declare global {
   interface Window {
     dailyWorkDesktop?: {
       isDesktop: boolean;
-      openMessage: (openMessageId: string, openConversationId?: string) => Promise<DesktopHandoffResult>;
-      getConfig: () => Promise<DesktopConfigResult>;
-      saveConfig: (config: Pick<DesktopConfig, 'profile' | 'timeoutSec' | 'theme'>) => Promise<DesktopConfigResult>;
-      retryDwsInstall: () => Promise<DesktopConfigResult>;
+      openSource: (providerId: string, externalId: string, containerId?: string, handoffUrl?: string) => Promise<DesktopHandoffResult>;
+      getProviderConfig: (providerId: string) => Promise<DesktopConfigResult>;
+      saveProviderConfig: (providerId: string, config: Pick<DesktopConfig, 'profile' | 'timeoutSec' | 'theme'>) => Promise<DesktopConfigResult>;
+      retryProviderRuntime: (providerId: string) => Promise<DesktopConfigResult>;
       pickDwFile: () => Promise<DesktopFileResult>;
       saveDwFile: (fileName: string, data: Uint8Array) => Promise<DesktopFileResult>;
       getTheme: () => Promise<DesktopThemeResult>;
       onAction: (callback: (action: DesktopAction) => void) => void;
-      onDwsStatus: (callback: (status: DesktopDwsStatus) => void) => void;
+      onProviderStatus: (callback: (status: DesktopDwsStatus) => void) => void;
       onThemeChanged: (callback: (state: DesktopThemeState) => void) => void;
     };
   }

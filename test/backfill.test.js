@@ -19,11 +19,11 @@ dbm.migrate();
 
 function insertMsg(id, t) {
   dbm.db().prepare(
-    `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_text, msg_time, fetched_at)
-     VALUES (?, ?, 'cidB==', 'x', ?, '2026-12-22T00:00:00.000Z')`
+    `INSERT INTO external_item (id, provider_id, external_id, container_id, text, item_time, fetched_at)
+     VALUES (?, 'dingtalk', ?, 'cidB==', 'x', ?, '2026-12-22T00:00:00.000Z')`
   ).run(id, 'm-' + id, t);
 }
-const read = (id) => dbm.db().prepare('SELECT msg_time FROM chat_message WHERE id = ?').get(id).msg_time;
+const read = (id) => dbm.db().prepare('SELECT item_time FROM external_item WHERE id = ?').get(id).item_time;
 
 test('裸墙面时间 → 补成带 USER_TZ 偏移的 ISO', () => {
   insertMsg('a', '2026-12-21 17:26:51');
@@ -68,13 +68,13 @@ test('runOnce 幂等：第二次直接跳过并留下记账', () => {
 
 test('已有消息按正文清洗规则回填定位词，并保持幂等', () => {
   dbm.db().prepare(
-    `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_text, jump_keyword, degraded, fetched_at)
-     VALUES ('kw1', 'm-kw1', 'cidB==', '@成员甲(成员甲) 请用 demo-tool 检查，随后更新文档！', 'old-keyword', 'noisy', '2026-12-22T00:00:00.000Z')`
+    `INSERT INTO external_item (id, provider_id, external_id, container_id, text, locator, degraded, fetched_at)
+     VALUES ('kw1', 'dingtalk', 'm-kw1', 'cidB==', '@成员甲(成员甲) 请用 demo-tool 检查，随后更新文档！', 'old-keyword', 'noisy', '2026-12-22T00:00:00.000Z')`
   ).run();
   const r1 = backfill.runKeywordOnce();
   assert.equal(typeof r1.changed, 'number');
-  const row = dbm.db().prepare('SELECT jump_keyword, degraded FROM chat_message WHERE id = ?').get('kw1');
-  assert.equal(row.jump_keyword, '请用 demo tool 检查 随后更新文档');
+  const row = dbm.db().prepare('SELECT locator, degraded FROM external_item WHERE id = ?').get('kw1');
+  assert.equal(row.locator, '请用 demo tool 检查 随后更新文档');
   assert.equal(row.degraded, null);
   const r2 = backfill.runKeywordOnce();
   assert.equal(r2.skipped, true);
@@ -107,22 +107,22 @@ test('已有快照按内容哈希去重，优先保留正文 mediaId 引用的�
     { mediaId: 'media-body', type: 'image', key: `${sha}.png`, sha256: sha, size: 10 },
   ];
   dbm.db().prepare(
-    `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_text, snapshot_media, fetched_at)
-     VALUES ('media-dedupe-1', 'm-media-dedupe-1', 'cidB==', '看图 [图片](mediaId=media-body)', ?, '2026-12-22T00:00:00.000Z')`
+    `INSERT INTO external_item (id, provider_id, external_id, container_id, text, media, fetched_at)
+     VALUES ('media-dedupe-1', 'dingtalk', 'm-media-dedupe-1', 'cidB==', '看图 [图片](mediaId=media-body)', ?, '2026-12-22T00:00:00.000Z')`
   ).run(JSON.stringify(raw));
   dbm.db().prepare(
-    `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_text, snapshot_media, fetched_at)
-     VALUES ('media-dedupe-bad', 'm-media-dedupe-bad', 'cidB==', '坏数据', '{bad-json', '2026-12-22T00:00:00.000Z')`
+    `INSERT INTO external_item (id, provider_id, external_id, container_id, text, media, fetched_at)
+     VALUES ('media-dedupe-bad', 'dingtalk', 'm-media-dedupe-bad', 'cidB==', '坏数据', '{bad-json', '2026-12-22T00:00:00.000Z')`
   ).run();
   const first = backfill.normalizeSnapshotMedia();
   assert.equal(first.changed, 1);
   assert.equal(first.removed, 1);
-  const row = dbm.db().prepare('SELECT snapshot_media FROM chat_message WHERE id = ?').get('media-dedupe-1');
-  const parsed = JSON.parse(row.snapshot_media);
+  const row = dbm.db().prepare('SELECT media FROM external_item WHERE id = ?').get('media-dedupe-1');
+  const parsed = JSON.parse(row.media);
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].mediaId, 'media-body');
-  const bad = dbm.db().prepare('SELECT snapshot_media FROM chat_message WHERE id = ?').get('media-dedupe-bad');
-  assert.equal(bad.snapshot_media, '{bad-json', '损坏的 JSON 不应被改写');
+  const bad = dbm.db().prepare('SELECT media FROM external_item WHERE id = ?').get('media-dedupe-bad');
+  assert.equal(bad.media, '{bad-json', '损坏的 JSON 不应被改写');
   assert.equal(backfill.normalizeSnapshotMedia().changed, 0);
 });
 
@@ -133,15 +133,15 @@ test('runMediaDedupeOnce 一次性回填并记录幂等标记', () => {
     { mediaId: 'id-2', type: 'image', key: `${sha}.png`, sha256: sha, size: 20 },
   ];
   dbm.db().prepare(
-    `INSERT INTO chat_message (id, open_message_id, open_conversation_id, snapshot_text, snapshot_media, fetched_at)
-     VALUES ('media-dedupe-2', 'm-media-dedupe-2', 'cidB==', '无媒体引用', ?, '2026-12-22T00:00:00.000Z')`
+    `INSERT INTO external_item (id, provider_id, external_id, container_id, text, media, fetched_at)
+     VALUES ('media-dedupe-2', 'dingtalk', 'm-media-dedupe-2', 'cidB==', '无媒体引用', ?, '2026-12-22T00:00:00.000Z')`
   ).run(JSON.stringify(raw));
   const first = backfill.runMediaDedupeOnce();
   assert.equal(first.changed, 1);
   assert.equal(first.removed, 1);
-  const row = dbm.db().prepare('SELECT snapshot_media FROM chat_message WHERE id = ?').get('media-dedupe-2');
-  assert.equal(JSON.parse(row.snapshot_media).length, 1);
-  assert.equal(JSON.parse(row.snapshot_media)[0].mediaId, 'id-1');
+  const row = dbm.db().prepare('SELECT media FROM external_item WHERE id = ?').get('media-dedupe-2');
+  assert.equal(JSON.parse(row.media).length, 1);
+  assert.equal(JSON.parse(row.media)[0].mediaId, 'id-1');
   const second = backfill.runMediaDedupeOnce();
   assert.equal(second.skipped, true);
   const meta = dbm.db().prepare('SELECT value FROM dwq_meta WHERE key = ?').get(backfill.MEDIA_DEDUPE_FLAG);

@@ -16,9 +16,9 @@ describe('钉钉交接窗口', () => {
       close: vi.fn(() => { fakePopup.closed = true; }),
     };
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakePopup as unknown as Window);
-    expect(navigateExternalWindow('msg-1==')).toBe(true);
+    expect(navigateExternalWindow('dingtalk', 'msg-1==')).toBe(true);
     expect(openSpy).toHaveBeenCalledWith(
-      '/go/msg-1%3D%3D',
+      '/handoff/dingtalk/msg-1%3D%3D',
       'dwq-dingtalk-handoff',
       expect.stringContaining('popup=yes'),
     );
@@ -32,25 +32,27 @@ describe('钉钉交接窗口', () => {
   });
 
   it('桌面环境通过桥接传递消息与会话标识，不创建浏览器弹窗', async () => {
-    const openMessage = vi.fn().mockResolvedValue({ ok: true });
+    const openSource = vi.fn().mockResolvedValue({ ok: true });
     window.dailyWorkDesktop = {
       isDesktop: true,
-      openMessage,
-      getConfig: vi.fn(),
-      saveConfig: vi.fn(),
-      retryDwsInstall: vi.fn(),
+      openSource,
+      getProviderConfig: vi.fn(),
+      saveProviderConfig: vi.fn(),
+      retryProviderRuntime: vi.fn(),
       pickDwFile: vi.fn(),
       saveDwFile: vi.fn(),
       getTheme: vi.fn(),
       onAction: vi.fn(),
-      onDwsStatus: vi.fn(),
+      onProviderStatus: vi.fn(),
       onThemeChanged: vi.fn(),
     };
     const openSpy = vi.spyOn(window, 'open');
     try {
       expect(prepareExternalWindow()).toBeNull();
-      expect(await openHandoff('msg-desktop==', 'cid-desktop==')).toEqual({ ok: true });
-      expect(openMessage).toHaveBeenCalledWith('msg-desktop==', 'cid-desktop==');
+      expect(await openHandoff('dingtalk', 'msg-desktop==', 'cid-desktop==')).toEqual({ ok: true });
+      expect(openSource).toHaveBeenCalledWith(
+        'dingtalk', 'msg-desktop==', 'cid-desktop==', expect.stringMatching(/\/handoff\/dingtalk\/msg-desktop%3D%3D$/),
+      );
       expect(openSpy).not.toHaveBeenCalled();
     } finally {
       delete window.dailyWorkDesktop;
@@ -58,24 +60,26 @@ describe('钉钉交接窗口', () => {
   });
 
   it('桌面环境未检测到钉钉时保留失败原因且不创建浏览器弹窗', async () => {
-    const openMessage = vi.fn().mockResolvedValue({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' });
+    const openSource = vi.fn().mockResolvedValue({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' });
     window.dailyWorkDesktop = {
       isDesktop: true,
-      openMessage,
-      getConfig: vi.fn(),
-      saveConfig: vi.fn(),
-      retryDwsInstall: vi.fn(),
+      openSource,
+      getProviderConfig: vi.fn(),
+      saveProviderConfig: vi.fn(),
+      retryProviderRuntime: vi.fn(),
       pickDwFile: vi.fn(),
       saveDwFile: vi.fn(),
       getTheme: vi.fn(),
       onAction: vi.fn(),
-      onDwsStatus: vi.fn(),
+      onProviderStatus: vi.fn(),
       onThemeChanged: vi.fn(),
     };
     const openSpy = vi.spyOn(window, 'open');
     try {
-      expect(await openHandoff('msg-desktop==', 'cid-desktop==')).toEqual({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' });
-      expect(openMessage).toHaveBeenCalledWith('msg-desktop==', 'cid-desktop==');
+      expect(await openHandoff('dingtalk', 'msg-desktop==', 'cid-desktop==')).toEqual({ ok: false, reason: 'DINGTALK_NOT_INSTALLED' });
+      expect(openSource).toHaveBeenCalledWith(
+        'dingtalk', 'msg-desktop==', 'cid-desktop==', expect.stringMatching(/\/handoff\/dingtalk\/msg-desktop%3D%3D$/),
+      );
       expect(openSpy).not.toHaveBeenCalled();
     } finally {
       delete window.dailyWorkDesktop;

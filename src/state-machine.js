@@ -40,11 +40,11 @@ const deleteWorkLogIfEmpty = (taskId, workDate) => {
   if (remaining === 0) db().prepare('DELETE FROM work_log WHERE task_id = ? AND work_date = ?').run(taskId, workDate);
 };
 const cardMessage = (taskId) => db().prepare(
-  `SELECT cm.*, tm.role
-     FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
-    WHERE tm.task_id = ?
-    ORDER BY CASE tm.role WHEN 'source' THEN 0 ELSE 1 END,
-             tm.added_at ASC, tm.rowid ASC
+  `SELECT ei.*, tei.role
+     FROM task_external_item tei JOIN external_item ei ON ei.id = tei.item_id
+    WHERE tei.task_id = ?
+    ORDER BY CASE tei.role WHEN 'source' THEN 0 ELSE 1 END,
+             tei.added_at ASC, tei.rowid ASC
     LIMIT 1`
 ).get(taskId);
 
@@ -57,18 +57,33 @@ function touch(taskId, status, at) {
 }
 function setTaskSql() {
   return db().prepare(
-    `INSERT INTO task (id, title, note, source, status, created_at, updated_at)
-     VALUES (@id, @title, @note, @source, @status, @ts, @ts)`
+    `INSERT INTO task (id, title, note, source_kind, source_provider_id, status, created_at, updated_at)
+     VALUES (@id, @title, @note, @sourceKind, @sourceProviderId, @status, @ts, @ts)`
   );
 }
 
-function createTask({ title, note = null, source = 'favorite', status = 'todo', at = new Date() } = {}) {
+function createTask({
+  title,
+  note = null,
+  sourceKind = 'manual',
+  sourceProviderId = null,
+  status = 'todo',
+  at = new Date(),
+} = {}) {
   if (!title || !String(title).trim()) fail('TITLE_REQUIRED', '任务标题不能为空');
   if (!STATES.includes(status)) fail('BAD_STATE', `未知状态: ${status}`);
   const id = uuid();
   const ts = iso(at);
   return tx(() => {
-    setTaskSql().run({ id, title: String(title).trim(), note, source, status, ts });
+    setTaskSql().run({
+      id,
+      title: String(title).trim(),
+      note,
+      sourceKind,
+      sourceProviderId,
+      status,
+      ts,
+    });
     // I1：doing 必须伴随未配对段
     if (status === 'doing') {
       insertActiveSession(id, localDateStr(new Date(ts)), new Date(ts));
@@ -326,26 +341,27 @@ function shapeTask(row, extra = {}, taskTags = []) {
     title: row.title,
     status: row.status,
     note: row.note,
-    source: row.source,
+    sourceKind: row.source_kind,
+    sourceProviderId: row.source_provider_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     startedAt: open ? open.start_at : (done ? done.end_at : null),
     finishedAt: done ? done.end_at : null,
     openSession: open ? { id: open.id, startAt: open.start_at, workDate: open.work_date } : null,
-    favoriteCleared: Boolean(row.favorite_cleared),
-    favorLater: Boolean(row.favor_later),
     tags: taskTags,
     workLogId: row.work_log_id || null,
     workDate: row.work_date || null,
     cardMessage: msg ? {
       id: msg.id,
-      openMessageId: msg.open_message_id,
-      openConversationId: msg.open_conversation_id,
-      groupTitle: msg.group_title,
+      providerId: msg.provider_id,
+      externalId: msg.external_id,
+      containerId: msg.container_id,
+      containerName: msg.container_name,
       senderName: msg.sender_name,
-      msgTime: msg.msg_time,
-      text: msg.snapshot_text,
-      keyword: msg.jump_keyword || null,
+      itemTime: msg.item_time,
+      itemType: msg.item_type,
+      text: msg.text,
+      locator: msg.locator || null,
       sourceValid: Boolean(msg.source_valid),
     } : null,
     ...extra,
@@ -456,34 +472,34 @@ function deleteTask(taskId, confirmTitle) {
     const task = byId(taskId);
     if (!task) fail('TASK_NOT_FOUND', '任务不存在');
     if (String(confirmTitle ?? '') !== task.title) fail('CONFIRM_MISMATCH', '确认标题与任务标题不一致');
-    const messages = db().prepare(
-      `SELECT cm.id, cm.open_message_id, cm.snapshot_media
-         FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
-        WHERE tm.task_id = ?`
+    const items = db().prepare(
+      `SELECT ei.id, ei.provider_id, ei.external_id, ei.media
+         FROM task_external_item tei JOIN external_item ei ON ei.id = tei.item_id
+        WHERE tei.task_id = ?`
     ).all(taskId);
     db().prepare('DELETE FROM task WHERE id = ?').run(taskId);
 
-    const deletedMessageIds = [];
+    const deletedItems = [];
     const candidateMediaKeys = new Set();
-    for (const message of messages) {
-      if (db().prepare('SELECT 1 AS x FROM task_message WHERE message_id = ?').get(message.id)) continue;
-      for (const media of safeJson(message.snapshot_media)) {
+    for (const item of items) {
+      if (db().prepare('SELECT 1 AS x FROM task_external_item WHERE item_id = ?').get(item.id)) continue;
+      for (const media of safeJson(item.media)) {
         if (media && typeof media.key === 'string' && media.key) candidateMediaKeys.add(media.key);
       }
-      db().prepare('DELETE FROM chat_message WHERE id = ?').run(message.id);
-      deletedMessageIds.push(message.open_message_id);
+      db().prepare('DELETE FROM external_item WHERE id = ?').run(item.id);
+      deletedItems.push({ providerId: item.provider_id, externalId: item.external_id });
     }
 
     const referencedMediaKeys = new Set();
-    for (const row of db().prepare('SELECT snapshot_media FROM chat_message').all()) {
-      for (const media of safeJson(row.snapshot_media)) {
+    for (const row of db().prepare('SELECT media FROM external_item').all()) {
+      for (const media of safeJson(row.media)) {
         if (media && typeof media.key === 'string' && media.key) referencedMediaKeys.add(media.key);
       }
     }
     return {
       taskId,
       title: task.title,
-      deletedMessageIds,
+      deletedItems,
       mediaKeys: Array.from(candidateMediaKeys).filter((key) => !referencedMediaKeys.has(key)),
     };
   });
@@ -496,13 +512,13 @@ function detail(taskId) {
     const sessions = db().prepare(
       'SELECT * FROM session WHERE task_id = ? ORDER BY work_date DESC, start_at DESC'
     ).all(taskId);
-    const messages = db().prepare(
-      `SELECT tm.role, cm.*
-         FROM task_message tm JOIN chat_message cm ON cm.id = tm.message_id
-        WHERE tm.task_id = ?
-        ORDER BY (julianday(cm.msg_time) IS NULL) ASC,
-                 julianday(cm.msg_time) ASC,
-                 tm.added_at ASC, tm.rowid ASC, cm.id ASC`
+    const externalItems = db().prepare(
+      `SELECT tei.role, ei.*
+         FROM task_external_item tei JOIN external_item ei ON ei.id = tei.item_id
+        WHERE tei.task_id = ?
+        ORDER BY (julianday(ei.item_time) IS NULL) ASC,
+                 julianday(ei.item_time) ASC,
+                 tei.added_at ASC, tei.rowid ASC, ei.id ASC`
     ).all(taskId);
     const hist = db().prepare('SELECT * FROM status_history WHERE task_id = ? ORDER BY at DESC').all(taskId);
     const logs = db().prepare('SELECT * FROM work_log WHERE task_id = ? ORDER BY work_date DESC').all(taskId);
@@ -515,12 +531,20 @@ function detail(taskId) {
         closeReason: s.close_reason || null,
         zeroLength: Boolean(s.zero_length),
       })),
-      messages: messages.map((m) => ({
-        id: m.id, openMessageId: m.open_message_id, openConversationId: m.open_conversation_id,
-        groupTitle: m.group_title, senderName: m.sender_name, msgTime: m.msg_time, msgType: m.msg_type,
-        text: m.snapshot_text, media: safeJson(m.snapshot_media),
-        keyword: m.jump_keyword || null,
-        sourceValid: Boolean(m.source_valid), role: m.role,
+      messages: externalItems.map((item) => ({
+        id: item.id,
+        providerId: item.provider_id,
+        externalId: item.external_id,
+        containerId: item.container_id,
+        containerName: item.container_name,
+        senderName: item.sender_name,
+        itemTime: item.item_time,
+        itemType: item.item_type,
+        text: item.text,
+        media: safeJson(item.media),
+        locator: item.locator || null,
+        sourceValid: Boolean(item.source_valid),
+        role: item.role,
       })),
       history: hist.map((h) => ({ from: h.from_status, to: h.to_status, reason: h.reason, at: h.at })),
       workLogs: logs.map((l) => ({ id: l.id, workDate: l.work_date, createdAt: l.created_at })),

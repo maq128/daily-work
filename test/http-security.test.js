@@ -62,7 +62,7 @@ test('本机 HTTP 边界、CSRF、移除推送端点和脱敏 doctor', async () 
     assert.equal(badHost.status, 403);
     assert.match(badHost.text, /HOST_NOT_ALLOWED/);
 
-    const goCross = await raw(port, 'GET', '/go/not-found', {
+    const goCross = await raw(port, 'GET', '/handoff/dingtalk/not-found', {
       Host: `127.0.0.1:${port}`, 'Sec-Fetch-Site': 'cross-site',
     });
     assert.equal(goCross.status, 403);
@@ -70,8 +70,8 @@ test('本机 HTTP 边界、CSRF、移除推送端点和脱敏 doctor', async () 
 
     const doctor = await fetch(base + '/api/doctor').then((r) => r.json());
     assert.equal(doctor.db.ok, true);
-    assert.equal('resolved' in doctor.runtime, false);
-    assert.equal('profiles' in doctor.runtime, false);
+    assert.ok(Array.isArray(doctor.providers));
+    assert.equal(JSON.stringify(doctor).includes('corp-sync-test'), false);
     assert.equal('ingestKey' in doctor.config, false);
   } finally {
     await new Promise((resolve) => srv.close(resolve));
